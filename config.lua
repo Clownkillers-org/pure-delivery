@@ -128,7 +128,8 @@ Config.Market = {
     visitRadius = 12.0,                  -- the server must see the courier this close to the store first
     refundAccount = 'cash',              -- the list's money back as 'cash' or into the 'bank'
 
-    -- WHIP only: the list is bought in a WHIP shop and the refund is the price really paid. Only shops whose key
+    -- WHIP only: the list is bought in a WHIP shop and the refund is the price really paid, up to 1.5 times the
+    -- listed price (so a player's own overpriced shop earns nothing). Only shops whose key
     -- starts with this are used ('pure-247_' = the pure-247 resource's stores); '' = every cash shop.
     shopPrefix = 'pure-247_',
 
@@ -289,7 +290,7 @@ Config.Phone = {
 }
 
 -- Discord logs. Lines are sent in batches. Set the URL in game (the settings page) or in server.cfg with
--- `set pure_delivery_webhook "https://discord.com/api/webhooks/..."`. Leave `webhook` empty here: every player
+-- `set pure_delivery_webhook "<your webhook URL>"`. Leave `webhook` empty here: every player
 -- downloads this file. On WHIP every shift, payout and edit is also on the character's timeline in /whip.
 Config.Discord = {
     webhook = '',

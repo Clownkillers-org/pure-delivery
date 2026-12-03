@@ -954,7 +954,8 @@ local function rideOut(netId)
         Cinema.still(cam, lookRot(cam, start + vector3(0.0, 0.0, 0.3)), 45.0)
         Wait(1800)
         DoScreenFadeOut(350)
-        while not IsScreenFadedOut() do Wait(0) end
+        local fadeBy = GetGameTimer() + 2000
+        while not IsScreenFadedOut() and GetGameTimer() < fadeBy do Wait(0) end
         local stand = GetOffsetFromEntityInWorldCoords(veh, -1.4, -2.4, 0.0)
         local ok, gz = GetGroundZFor_3dCoord(stand.x, stand.y, stand.z + 2.0, false)
         ClearPedTasksImmediately(p)

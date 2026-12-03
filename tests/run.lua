@@ -237,6 +237,20 @@ do
         F.run(500)
         check('qb: a second deliver is refused', call(1, 'deliver', o.id).ok == false)
     end, function(o) return call(1, 'handover', o.id).ok == false end)
+    do
+        local M = E.Market
+        local lines = { { name = 'sandwich', label = 'Sandwich', qty = 2, price = 8 } }
+        M.openLedger(9)
+        check('qb: unknown purchases refund the listed price', M.refund(9, lines) == 16)
+        M.bought(9, 'sandwich', 7, 2)
+        check('qb: a purchase refunds what was paid', M.refund(9, lines) == 14)
+        M.bought(9, 'sandwich', 1000000, 2)
+        check('qb: an overpriced purchase is capped', M.refund(9, lines) == 24)
+        M.bought(9, 'sandwich', -5, 2)
+        M.bought(9, 'gun', 5, 2)
+        check('qb: odd purchases are ignored', M.refund(9, lines) == 16)
+        M.closeLedger(9)
+    end
     places('qb', F, E, call)
     F.run(3000)
     check('qb: a player cannot change settings', call(2, 'settingsSet', 'Pay.base', 999).ok == false and E.Config.Pay.base == 20.0)

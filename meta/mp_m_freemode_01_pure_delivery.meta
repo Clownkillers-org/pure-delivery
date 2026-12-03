@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ShopPedApparel>
+  <pedName>mp_m_freemode_01</pedName>
+  <dlcName>pure_delivery</dlcName>
+  <fullDlcName>mp_m_freemode_01_pure_delivery</fullDlcName>
+  <eCharacter>SCR_CHAR_MULTIPLAYER</eCharacter>
+  <creatureMetaData />
+  <pedOutfits />
+  <pedComponents />
+  <pedProps />
+</ShopPedApparel>

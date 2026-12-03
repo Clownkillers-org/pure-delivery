@@ -2,6 +2,7 @@ Market = { ready = false, stores = {}, items = {}, byName = {} }
 
 local MK = Config.Market
 local ledgers = {}
+local MAX_OVER_LIST = 1.5
 
 local function warn(msg) print(('^3[pure-delivery] market: %s^7'):format(msg)) end
 
@@ -120,7 +121,7 @@ function Market.refund(src, lines)
         for _, buy in ipairs(book[line.name] or {}) do
             if need <= 0 then break end
             local n = math.min(need, buy.count)
-            total = total + n * buy.price
+            total = total + n * math.min(buy.price, line.price * MAX_OVER_LIST)
             buy.count = buy.count - n
             need = need - n
         end

@@ -63,7 +63,13 @@ files {
     'web/purephone/index.html',       -- the Courier app on pure-phone (its page, script and icon)
     'web/purephone/courier.js',
     'web/purephone/icon.png',
+    'meta/mp_m_freemode_01_pure_delivery.meta',
+    'meta/mp_f_freemode_01_pure_delivery.meta',
 }
+
+-- The green courier bag (clothing pack 'pure_delivery', component 5; its models are in stream/).
+data_file 'SHOP_PED_APPAREL_META_FILE' 'meta/mp_m_freemode_01_pure_delivery.meta'
+data_file 'SHOP_PED_APPAREL_META_FILE' 'meta/mp_f_freemode_01_pure_delivery.meta'
 
 -- No hard dependencies. Start it after your framework (whip_core included), inventory, target and database.
 -- Used when they run: whip_core / qbx_core / qb-core / es_extended / ox_core, oxmysql, ox_inventory / qs-inventory,

@@ -866,7 +866,7 @@ local function historyView(h)
     hv.rows = {}
     for i, r in ipairs(h.rows or {}) do
         if i > 12 then break end
-        hv.rows[i] = { title = r.place or '?', sub = r.stars and ('%d ★'):format(r.stars) or nil, value = ('$%d'):format(r.pay or 0) }
+        hv.rows[i] = { title = r.place or '?', sub = r.stars and ('%g ★'):format(r.stars) or nil, value = ('$%d'):format(r.pay or 0) }
     end
     hv.none = L('hi_none')
     if h.leaders then

@@ -32,7 +32,7 @@ function History.record(src, s, d)
     local p = Storage.getProfile(s.id)
     local before = History.level(p.xp)
     if LV and LV.enabled then
-        p.xp = p.xp + (LV.xpPerDelivery or 0) + (d.stars and (LV.xpPerStar or 0) * d.stars or 0)
+        p.xp = math.floor(p.xp + (LV.xpPerDelivery or 0) + (d.stars and (LV.xpPerStar or 0) * d.stars or 0) + 0.5)
     end
     p.bestStreak = math.max(p.bestStreak or 0, s.streak or 0)
     Storage.setProfile(s.id, p)

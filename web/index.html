@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pure Delivery</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M7 7V6a5 5 0 0 1 10 0v1h3l-1 14H5L4 7h3zm2 0h6V6a3 3 0 0 0-6 0v1zm-2 3v2h2v-2H7zm8 0v2h2v-2h-2z"/></symbol>
+    <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 3h2.6l.6 2H21l-2.2 8.2a2 2 0 0 1-1.9 1.5H8.6l.5 1.8H19v2H7.6L4.1 5H3V3zm5.5 16.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm9 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M12.5 8a8.5 8.5 0 0 0-6.4 2.9L3 8v8h8l-3.1-3.1A6 6 0 0 1 18.4 15l2.3-.8A8.5 8.5 0 0 0 12.5 8z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 5.2-7 13-7 13S5 14.2 5 9a7 7 0 0 1 7-7zm0 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></symbol>
+  </svg>
+
+  <!-- the courier panel -->
+  <section class="board card" id="board" hidden>
+    <header class="who">
+      <span class="av"><svg><use href="#i-bag"/></svg></span>
+      <div class="who-t"><span class="eyebrow" id="bEyebrow"></span><b id="bTitle"></b></div>
+      <button class="x" id="bClose" type="button"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <div class="tiles" id="bStats"></div>
+    <section class="hist" id="bHist" hidden></section>
+    <section class="sec">
+      <span class="eyebrow" id="bSection"></span>
+      <div class="rows" id="bRows"></div>
+      <p class="note" id="bNote"></p>
+    </section>
+    <footer class="acts" id="bActs"></footer>
+  </section>
+
+  <div class="rail">
+    <!-- an order offer -->
+    <section class="offer card" id="offer" hidden>
+      <div class="o-top">
+        <span class="av" id="oIcon"><svg><use href="#i-bag"/></svg></span>
+        <div class="who-t"><span class="eyebrow" id="oEyebrow"></span><b id="oTitle"></b></div>
+        <span class="o-left" id="oLeft"></span>
+      </div>
+      <div class="badges" id="oBadges"></div>
+      <p class="o-meta" id="oMeta"></p>
+      <div class="o-pay"><span id="oPayLabel"></span><b id="oPay"></b></div>
+      <ol class="stops" id="oStops"></ol>
+      <p class="o-note" id="oNote"></p>
+      <div class="track"><i id="oBar"></i></div>
+      <div class="o-keys">
+        <span class="o-key"><span class="kbd" id="oDeclineKey"></span><span id="oDeclineLabel"></span></span>
+        <span class="o-key pri"><span class="kbd" id="oAcceptKey"></span><span id="oAcceptLabel"></span></span>
+      </div>
+    </section>
+
+    <!-- the job HUD -->
+    <aside class="hud card" id="hud" hidden>
+      <div class="h-head"><span class="eyebrow" id="hTitle"></span><span class="h-sub" id="hSub"></span></div>
+      <p class="h-step" id="hStep"></p>
+      <ol class="stops" id="hStops"></ol>
+      <div class="h-lines" id="hLines"></div>
+      <p class="h-warn" id="hWarn" hidden></p>
+    </aside>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <!-- shift summary and the first-time tutorial -->
+  <section class="summary card" id="summary" hidden></section>
+  <div class="modal" id="tutorial" hidden><section class="dialog card tut" id="tutCard"></section></div>
+
+  <div class="bottom">
+    <section class="progress card" id="progress" hidden>
+      <div class="p-head"><b id="pLabel"></b><span><span class="kbd">X</span><span id="pCancel"></span></span></div>
+      <div class="track"><i id="pBar"></i></div>
+    </section>
+    <div class="prompt" id="prompt" hidden><span class="kbd" id="prKey"></span><span id="prLabel"></span></div>
+  </div>
+
+  <!-- the location editor (admins) -->
+  <section class="admin card" id="admin" hidden>
+    <header class="who">
+      <span class="av"><svg><use href="#i-pin"/></svg></span>
+      <div class="who-t"><b id="aTitle"></b><span id="aSub"></span></div>
+      <button class="x" id="aClose" type="button"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <nav class="seg seg-2" id="aMode"></nav>
+    <nav class="seg" id="aCats"></nav>
+    <nav class="chips" id="aChips" hidden></nav>
+    <div class="rows" id="aRows"></div>
+    <section class="detail" id="aDetail" hidden></section>
+    <footer class="a-foot"><span class="kbd">Esc</span><span id="aHint"></span></footer>
+  </section>
+
+  <div class="modal" id="modal" hidden>
+    <section class="dialog card" id="dialog"></section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

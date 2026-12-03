@@ -1,0 +1,27 @@
+# Push a tag like v1.0.0 and this builds pure-delivery-v1.0.0.zip (one pure-delivery/ folder, no dev files) and
+# attaches it to a GitHub release.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the zip
+        run: |
+          mkdir -p out/pure-delivery
+          rsync -a --exclude '.git*' --exclude '.github' --exclude '.luarc.json' --exclude 'selene.toml' \
+            --exclude 'dist' --exclude 'out' ./ out/pure-delivery/
+          cd out && zip -r "../pure-delivery-${GITHUB_REF_NAME}.zip" pure-delivery
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: pure-delivery-${{ github.ref_name }}.zip
+          generate_release_notes: true

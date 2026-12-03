@@ -1,0 +1,7 @@
+# editor and linter settings (development only)
+.luarc.json
+selene.toml
+.vscode/
+# local build output
+dist/
+*.zip

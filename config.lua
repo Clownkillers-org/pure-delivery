@@ -1,16 +1,19 @@
 -- pure-delivery settings. Shared by the server and the clients: edit it, then `restart pure-delivery`.
 -- Every place below (job center, restaurants, doors, stores) is only a DEFAULT. Admins move, add and remove them in
 -- game with /deliveryadmin; that is saved (database or server KVP) and wins over this file until "Reset" is used.
+-- Settings are edited in game too: /deliveryadmin > Settings, or on WHIP /whip > Settings > Pure Delivery.
 
 Config = {}
 
 Config.Locale = 'en'          -- 'en' or 'tr' (files in locales/; add your own by copying en.lua)
 Config.Debug = false          -- console lines for every offer and delivery, and target zones drawn
+Config.UpdateCheck = true     -- one console line at start when GitHub has a newer release (on WHIP, WHIP checks)
 
 -- Integrations ------------------------------------------------------------------------------------------------
 -- 'auto' picks whatever runs on the server. Name one to force it. Everything framework-specific lives in
--- bridge/server.lua and bridge/client.lua: adapt those two files for a custom framework or inventory.
-Config.Framework = 'auto'     -- 'qbx', 'qb', 'esx', 'ox', 'standalone'
+-- bridge/server.lua and bridge/client.lua: adapt those two files for a custom framework or inventory. On WHIP only
+-- Framework is read here: WHIP has its own database, inventory, prompts, notices, progress bar, keys and fuel.
+Config.Framework = 'auto'     -- 'whip', 'qbx', 'qb', 'esx', 'ox', 'standalone'
 Config.Inventory = 'auto'     -- 'ox_inventory', 'qs-inventory', 'framework' (qb / esx player functions), 'none'
 Config.Target = 'auto'        -- 'ox_target', 'qb-target', 'qtarget', 'prompt' (built-in [E] prompt, no target needed)
 Config.Database = 'auto'      -- 'oxmysql' or 'kvp' (the server's own key-value store, no SQL needed)
@@ -30,10 +33,12 @@ Config.Commands = {
 }
 
 -- An admin is anyone with this ace (`add_ace group.admin pure-delivery.admin allow`), or one of the framework
--- groups below (QBCore / Qbox permissions, ESX groups).
+-- groups below (QBCore / Qbox permissions, ESX groups). On WHIP it is anyone with `permission`, given in
+-- /whip > Player Manager > Permissions.
 Config.Admin = {
     ace = 'pure-delivery.admin',
     groups = { 'admin', 'god', 'superadmin' },
+    permission = 'pure-delivery.admin',
 }
 
 -- Who may work. job = nil: anyone. job = 'delivery': only players with that framework job (qb / qbx / esx).
@@ -42,12 +47,18 @@ Config.Job = {
     requireOnDuty = false,      -- qb / qbx: the job's on-duty flag must be set too
 }
 
+-- WHIP only: the courier job it makes (/whip > Economy > Jobs). Signing on at the hub hires a new courier into the
+-- lowest role and clocks them on; signing off clocks them off. Firing someone there bars them from the job.
+-- autoHire = false: only people a manager or admin hired may sign on. icon: a WHIP icon name, e.g. 'bag'.
+Config.WhipJob = { key = 'courier', name = 'Courier', icon = 'bag', autoHire = true }
+
 -- Money -----------------------------------------------------------------------------------------------------
 -- Accounts are 'cash' or 'bank' (ESX 'money' is cash). Without a framework no money moves: set the deposit to 0 or
 -- wire money in bridge/server.lua.
 Config.PayAccount = 'bank'
 
-Config.Deposit = {                       -- only for the lent scooter
+-- The lent scooter's deposit. On WHIP it is HELD (a money hold): a crash or restart gives it back on its own.
+Config.Deposit = {
     amount = 50,
     account = 'bank',
     refundMinHealth = 500.0,             -- average of body + engine health (0-1000) needed for the refund
@@ -115,7 +126,11 @@ Config.Market = {
     payMult = 1.5,
     extraTimeoutS = 300,
     visitRadius = 12.0,                  -- the server must see the courier this close to the store first
-    refundAccount = 'cash',
+    refundAccount = 'cash',              -- the list's money back as 'cash' or into the 'bank'
+
+    -- WHIP only: the list is bought in a WHIP shop and the refund is the price really paid. Only shops whose key
+    -- starts with this are used ('pure-247_' = the pure-247 resource's stores); '' = every cash shop.
+    shopPrefix = 'pure-247_',
 
     -- ox_inventory only: read the items, prices and clerk spots from ox_inventory/data/shops.lua (this shop key).
     -- Set to false to use the two lists below instead. With ox_inventory the refund uses the price really paid.
@@ -153,8 +168,8 @@ Config.Market = {
 }
 
 -- Rush hours: pay x mult while the clock is in a window, plus a bad-weather bonus. Worked out once per offer.
--- clock: 'auto' (the weather script's game clock: Renewed-Weathersync, qb-weathersync; else the server's real clock)
--- or 'real' (always the server's real clock).
+-- clock: 'auto' (the game clock and weather: WHIP, Renewed-Weathersync, qb-weathersync; else the server's real clock)
+-- or 'real' (always the server's real clock, no weather bonus).
 Config.Rush = {
     enabled = false,
     clock = 'auto',
@@ -163,24 +178,24 @@ Config.Rush = {
     weatherMult = 1.1,                   -- rain, thunder, snow (only with a weather script that shares its weather)
 }
 
--- Surge zones (light): `count` of these areas pay a bonus for their doors, a new pick every `rotateMin` minutes.
--- No timer runs: the pick follows the clock, so every offer sees the same zones.
+-- Surge zones: `count` of these areas pay a bonus for their doors, a new pick every `rotateMin` minutes. The active
+-- zones show on the map of every courier on duty. On WHIP admins move them on the map in /whip > Settings.
 Config.Surge = {
     enabled = false,
     count = 2,
     bonus = 0.25,                        -- +25%
     rotateMin = 20,
     zones = {
-        { label = 'Downtown',       center = vec2(150.0, -900.0),   radius = 650.0 },
-        { label = 'Vinewood',       center = vec2(300.0, 150.0),    radius = 600.0 },
-        { label = 'Del Perro',      center = vec2(-1450.0, -700.0), radius = 500.0 },
-        { label = 'Vespucci',       center = vec2(-1150.0, -1300.0), radius = 550.0 },
-        { label = 'Rockford Hills', center = vec2(-750.0, -100.0),  radius = 550.0 },
-        { label = 'Mirror Park',    center = vec2(1150.0, -550.0),  radius = 450.0 },
-        { label = 'Davis',          center = vec2(150.0, -1650.0),  radius = 550.0 },
-        { label = 'La Mesa',        center = vec2(900.0, -1300.0),  radius = 500.0 },
-        { label = 'Sandy Shores',   center = vec2(1800.0, 3700.0),  radius = 600.0 },
-        { label = 'Paleto Bay',     center = vec2(-200.0, 6350.0),  radius = 500.0 },
+        { label = 'Downtown',       center = vector3(150.0, -900.0, 0.0),   radius = 650.0 },
+        { label = 'Vinewood',       center = vector3(300.0, 150.0, 0.0),    radius = 600.0 },
+        { label = 'Del Perro',      center = vector3(-1450.0, -700.0, 0.0), radius = 500.0 },
+        { label = 'Vespucci',       center = vector3(-1150.0, -1300.0, 0.0), radius = 550.0 },
+        { label = 'Rockford Hills', center = vector3(-750.0, -100.0, 0.0),  radius = 550.0 },
+        { label = 'Mirror Park',    center = vector3(1150.0, -550.0, 0.0),  radius = 450.0 },
+        { label = 'Davis',          center = vector3(150.0, -1650.0, 0.0),  radius = 550.0 },
+        { label = 'La Mesa',        center = vector3(900.0, -1300.0, 0.0),  radius = 500.0 },
+        { label = 'Sandy Shores',   center = vector3(1800.0, 3700.0, 0.0),  radius = 600.0 },
+        { label = 'Paleto Bay',     center = vector3(-200.0, 6350.0, 0.0),  radius = 500.0 },
     },
 }
 
@@ -191,7 +206,7 @@ Config.Food = {
     enabled = false,
     warmS = 480,
     coldTipLoss = 0.5,                   -- cold food: the tip x (1 - this)
-    thermalItem = 'thermal_bag',         -- inventory item name; '' or nil = none
+    thermalItem = 'thermal_bag',         -- inventory item name; '' or nil = none (WHIP: Config.OnWhip)
     thermalExtraS = 480,
     dutyBagKeepsWarm = false,
 }
@@ -225,7 +240,7 @@ Config.Ratings = {
 
 -- Progress ----------------------------------------------------------------------------------------------------
 -- Courier levels: XP per delivery (+ per star with ratings on). Each level can add pay, unlock batched / market
--- orders and change the lent vehicle (empty = Config.Vehicle.model).
+-- orders and change the lent vehicle (empty = Config.Vehicle.model). On WHIP each level is also a role of the job.
 Config.Levels = {
     enabled = false,
     xpPerDelivery = 10,
@@ -238,7 +253,7 @@ Config.Levels = {
     },
 }
 
--- Earnings history in the courier panel (last deliveries, this week by day) and a weekly leaderboard.
+-- Earnings history in the courier panel and the phone app (last deliveries, this week by day) and a weekly leaderboard.
 Config.History = { enabled = true, keep = 30, leaderboard = true, leaderboardSize = 10 }
 
 -- First sign-on tutorial (a few cards) and a summary card when a shift ends.
@@ -254,22 +269,28 @@ Config.PlayerRestaurants = {
     cut = 0.15,
     expireMin = 20,                      -- a posted order no courier took is dropped after this
     maxQueued = 5,                       -- per restaurant
-    requireOnDuty = false,               -- QBCore / Qbox: staff must be on duty to post
+    requireOnDuty = false,               -- QBCore / Qbox / WHIP: staff must be on duty to post
+    -- where the cut goes: 'auto' = whichever runs. On WHIP it is always the job's business account.
     society = 'auto',                    -- 'auto', 'Renewed-Banking', 'qb-banking', 'qb-management', 'esx_addonaccount', 'none'
 }
 
--- Phone notifications for new offers. resource: 'auto' or one of 'pure-phone', 'lb-phone', 'npwd', 'cylex_phone',
--- 'qs-smartphone', 'gksphone'. The phone adapters are in bridge/client.lua (pure-phone: bridge/server.lua).
+-- The phone. courierApp: the Courier app on whip_phone and pure-phone (offers with Accept / Decline, the current order,
+-- history). enabled: a phone notification for every new offer. resource: 'auto' or one of 'whip_phone', 'pure-phone',
+-- 'lb-phone', 'npwd', 'cylex_phone', 'qs-smartphone', 'gksphone'. The adapters are in bridge/client.lua and
+-- server/phone.lua.
 Config.Phone = {
+    courierApp = true,                    -- read once at start
     enabled = false,
     resource = 'auto',
-    app = 'system',                       -- pure-phone app id
+    app = 'system',                       -- pure-phone app id the notification shows under when courierApp is off
     qsApp = 'messages',                   -- qs-smartphone app id
     cylexIcon = 'app-icon/messages.png',  -- cylex_phone icon (a file in its html/img/app-icon folder)
     cylexApp = 'messages',                -- cylex_phone app the notification belongs to (lockscreen)
 }
 
--- Discord logs (server only; the URL is never sent to players). Lines are sent in batches.
+-- Discord logs. Lines are sent in batches. Set the URL in game (the settings page) or in server.cfg with
+-- `set pure_delivery_webhook "https://discord.com/api/webhooks/..."`. Leave `webhook` empty here: every player
+-- downloads this file. On WHIP every shift, payout and edit is also on the character's timeline in /whip.
 Config.Discord = {
     webhook = '',
     shifts = true,                       -- sign on / off
@@ -285,8 +306,10 @@ Config.Routes = { useMeasured = true }
 
 -- Orders ----------------------------------------------------------------------------------------------------
 Config.Vehicle = {
+    allowOwn = true,                     -- false: the lent scooter only (no "own vehicle" sign-on)
+    intro = true,                        -- a short cinematic of walking out to the lent scooter and getting on
     model = 'faggio',
-    type = 'bike',                       -- the model's kind: 'bike' (scooters, motorbikes) or 'automobile'
+    type = 'bike',                       -- the model's kind: 'bike' (scooters, motorbikes) or 'automobile' (WHIP finds it)
     platePrefix = 'PD',                  -- plate = prefix + digits (8 characters)
     colours = { primary = { 6, 193, 103 }, secondary = { 20, 20, 20 } }, -- RGB, or nil for the model's own
     fuel = 100.0,
@@ -306,13 +329,14 @@ Config.BagProp = 'prop_food_bag1'        -- paper bag in hand while delivering o
 -- Leave the lent scooter: dead, or farther than radius for seconds = the shift ends (no refund).
 Config.Abandon = { radius = 150.0, seconds = 300 }
 
--- Optional uniform bag on the back while on duty (clothing component 5). The player's own bag comes back on sign-off.
+-- The courier bag on the back while on duty (clothing component 5). The default is the green "eats" backpack that ships
+-- with this resource (stream/, clothing pack 'pure_delivery'). The player's own bag comes back on sign-off.
 -- collection = nil: drawable numbers are plain. collection = 'my_clothes_pack': local indices of that add-on pack.
 Config.DutyBag = {
-    enabled = false,
-    collection = nil,
-    male = { drawable = 45, texture = 0 },
-    female = { drawable = 45, texture = 0 },
+    enabled = true,
+    collection = 'pure_delivery',
+    male = { drawable = 0, texture = 0 },
+    female = { drawable = 0, texture = 0 },
     -- client events that open a clothing / outfit menu: the duty bag comes off first so it is never saved into an
     -- outfit, and goes back on a few seconds after the menu closed
     menuEvents = {
@@ -322,6 +346,17 @@ Config.DutyBag = {
         'qb-clothing:client:openMenu', 'qb-clothing:client:openOutfitMenu',
         'esx_skin:openSaveableMenu', 'fivem-appearance:clothingShop',
     },
+}
+
+-- WHIP only: a bag held as a prop through WHIP's HoldProps instead of clothing (model streamed by you, on a bone).
+-- bone: GTA bone id (24818 = SKEL_Spine3). Tune in game (developer mode): /eatsbag turn, or /eatsbag x y z rx ry rz;
+-- each prints the line to paste here.
+Config.EatsBag = {
+    enabled = false,
+    model = 'eats_bag',
+    bone = 24818,
+    offset = { 0.07, -0.22, 0.0 },       -- metres from the bone
+    rot = { 0.0, 90.0, 90.0 },           -- degrees
 }
 
 -- Sound effects, played by the page (short and soft). Each player can turn them off with Config.Commands.sounds.
@@ -412,4 +447,14 @@ Config.Hooks = {
     -- onShiftEnd = function(src, data) end,             -- data = { reason, orders, earned }
     -- canWork = function(src) return true end,          -- extra check before signing on (return false, 'message')
     -- routeDistance = function(a, b) return metres end, -- your own road distance (default: straight x RoadFactor)
+    -- societyPay = function(job, amount) end,           -- your own business account for a restaurant's cut
+}
+
+-- WHIP values ------------------------------------------------------------------------------------------------
+-- These replace the values above when the server runs WHIP: ['Path.To.Value'] = value.
+Config.OnWhip = {
+    ['Food.thermalItem'] = 'pure-delivery_thermal_bag', -- item key; this resource registers it
+    ['PlayerRestaurants.requireOnDuty'] = true,         -- restaurant staff must be clocked on to post
+    ['Phone.enabled'] = true,                           -- offers as phone notifications with Accept / Decline
+    ['Market.exclude'] = {},                            -- item keys never put on a list, e.g. { food = true }
 }

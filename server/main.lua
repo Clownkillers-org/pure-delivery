@@ -1,28 +1,15 @@
--- pure-delivery server. Couriers sign on at the job center. While on duty and free, the server sends order offers at
--- random moments: a random restaurant (never the previous order's, nor the offer just passed on), one order or a batch
--- of 2-3 for different doors, with the distance and the estimated pay. Accept = the restaurant is marked; its clerk
--- hands the bag over at once; every door is then marked and each order is paid on its own at its door. Some offers are
--- market orders: a shopping list from a store, refunded at the door.
---
--- The server is the only authority: the shift, the lent scooter (spawned here), the offer, the job, the doors, every
--- timer, the route lengths and the pay. Clients only report "I am here, I pressed X"; every report is rate-limited and
--- checked against the server-side ped position and the order's state.
-
 local P = Config.Pay
 local OF = Config.Offers
 local BA = Config.Batch
 local MK = Config.Market
 local RESOURCE = GetCurrentResourceName()
 
-local sessions = {} -- [src] = session
-local lastAct = {}  -- [src] = GetGameTimer() of the last action
+local sessions = {}
 local seq = 0
 
--- Helpers --------------------------------------------------------------------------------------------------
+Delivery = {}
 
-local function notify(src, msg, ntype)
-    TriggerClientEvent('pure-delivery:client:notify', src, msg, ntype or 'inform')
-end
+local function notify(src, msg, ntype) Bridge.notify(src, msg, ntype) end
 
 local function debug(...)
     if Config.Debug then print('[pure-delivery]', ...) end
@@ -37,13 +24,6 @@ end
 
 local function who(src) return ('%s (%s)'):format(GetPlayerName(src) or '?', src) end
 
-local function rateOk(src)
-    local now = GetGameTimer()
-    if lastAct[src] and now - lastAct[src] < 250 then return false end
-    lastAct[src] = now
-    return true
-end
-
 local function nextId(prefix)
     seq = seq + 1
     return ('%s%d-%d'):format(prefix, os.time(), seq)
@@ -53,7 +33,6 @@ local function between(range)
     return math.random(range[1], math.max(range[1], range[2]))
 end
 
--- 2D distance with a loose height check
 local function within(coords, point, radius)
     local dx, dy = coords.x - point.x, coords.y - point.y
     return dx * dx + dy * dy <= radius * radius and math.abs(coords.z - point.z) < 4.0
@@ -77,15 +56,16 @@ local function nearestRestaurant(coords, radius)
     end
 end
 
-local function vehExists(s) return s.veh and s.veh ~= 0 and DoesEntityExist(s.veh) end
-local function vehUsable(s) return vehExists(s) and GetVehicleEngineHealth(s.veh) > 0.0 end
-
-local function vehHealth(s)
-    if not vehExists(s) then return 0.0 end
-    return (GetVehicleBodyHealth(s.veh) + math.max(0.0, GetVehicleEngineHealth(s.veh))) / 2.0
+local function vehUsable(s)
+    local veh = Bridge.scooter(s)
+    return veh ~= nil and GetVehicleEngineHealth(veh) > 0.0
 end
 
--- mult: market orders pay x payMult, and their min / max move with it
+local function vehHealth(s)
+    local veh = Bridge.scooter(s)
+    return veh and (GetVehicleBodyHealth(veh) + math.max(0.0, GetVehicleEngineHealth(veh))) / 2.0 or 0.0
+end
+
 local function clampPay(value, mult)
     mult = mult or 1.0
     return math.floor(math.max(P.min * mult, math.min(P.max * mult, value * mult)) + 0.5)
@@ -99,93 +79,42 @@ local function placeLabel(x)
     return r and r.label or '?'
 end
 
--- market order: the store visit is seen here only, from the server-side ped position
 local function checkVisit(src, job)
     if job.visited then return true end
     if pedNear(src, job.market.store.coords, MK.visitRadius or 12.0) then job.visited = true end
     return job.visited == true
 end
 
--- Deposit refunds: an online player is paid at once; one who left gets it on their next load.
-local function refundDeposit(src, id, online)
-    local dep = Config.Deposit
-    if online and Bridge.addMoney(src, dep.account, dep.amount, 'pure-delivery deposit refund') then return true end
-    if id then Storage.addRefund(id, dep.amount) end
-    return false
-end
+local function sessionOk(src, s) return sessions[src] == s and Bridge.sameCharacter(src, s) end
 
-local function payPendingRefund(src)
-    local id = Bridge.identifier(src)
-    if not id then return end
-    local amount = Storage.takeRefund(id)
-    if amount <= 0 then return end
-    if Bridge.addMoney(src, Config.Deposit.account, amount, 'pure-delivery deposit refund') then
-        notify(src, L('refund', amount), 'success')
-    else
-        Storage.addRefund(id, amount)
-    end
-end
-
--- Scooter --------------------------------------------------------------------------------------------------
-
-local function spotClear(spot)
-    for _, veh in ipairs(GetAllVehicles()) do
-        local c = GetEntityCoords(veh)
-        if (c.x - spot.x) ^ 2 + (c.y - spot.y) ^ 2 < 4.0 then return false end
-    end
-    return true
-end
-
-local function spawnScooter(src, s, spot)
-    if not spotClear(spot) then
-        local rad = math.rad(spot.w)
-        spot = vec4(spot.x - math.sin(rad) * 2.5, spot.y + math.cos(rad) * 2.5, spot.z, spot.w)
-        if not spotClear(spot) then return false end
-    end
+local function spawnScooter(src, s)
     local V = Config.Vehicle
     local model = History.perks(s).vehicle
     if not model or model == '' then model = V.model end
-    local veh = CreateVehicleServerSetter(joaat(model), V.type or 'bike', spot.x, spot.y, spot.z, spot.w)
-    local deadline = GetGameTimer() + 3000
-    while (not veh or veh == 0 or not DoesEntityExist(veh)) and GetGameTimer() < deadline do Wait(50) end
-    if not veh or veh == 0 or not DoesEntityExist(veh) then
-        print(('^1[pure-delivery] scooter spawn failed for %s (model %s)^7'):format(who(src), V.model))
-        return false
-    end
     local prefix = (V.platePrefix or 'PD'):sub(1, 4)
-    local plate = ('%s%0' .. (8 - #prefix) .. 'd'):format(prefix, math.random(0, 10 ^ (8 - #prefix) - 1))
-    SetEntityRoutingBucket(veh, GetPlayerRoutingBucket(src))
-    SetVehicleNumberPlateText(veh, plate)
-    local state = Entity(veh).state
-    state:set('fuel', V.fuel or 100.0, true)
-    state:set('pureDelivery', src, true)
-    s.veh, s.netId, s.plate = veh, NetworkGetNetworkIdFromEntity(veh), plate
-    if not Bridge.giveKeys(src, veh, plate) then
-        DeleteEntity(veh)
-        s.veh, s.netId, s.plate = nil, nil, nil
-        return false
-    end
-    return true
-end
-
-local function despawnScooter(s, src)
-    if vehExists(s) then
-        if src and GetPlayerName(src) then Bridge.removeKeys(src, s.veh, s.plate) end
-        DeleteEntity(s.veh)
-    end
-    s.veh, s.netId, s.plate = nil, nil, nil
+    local function plate() return ('%s%0' .. (8 - #prefix) .. 'd'):format(prefix, math.random(0, 10 ^ (8 - #prefix) - 1)) end
+    local ok, why = Bridge.spawnScooter(src, s, Config.JobCenter.scooter, model, plate)
+    if not ok then print(('^1[pure-delivery] scooter spawn failed for %s (model %s): %s^7'):format(who(src), model, tostring(why))) end
+    return ok
 end
 
 local function scooterReturned(s)
-    if not vehExists(s) then return false end
-    local c = GetEntityCoords(s.veh)
+    local veh = Bridge.scooter(s)
+    if not veh then return false end
+    local c = GetEntityCoords(veh)
     local r = Config.Deposit.returnRadius
     return #(c.xy - Config.JobCenter.ped.xy) <= r or nearestRestaurant(c, r) ~= nil
 end
 
--- Orders ---------------------------------------------------------------------------------------------------
+local function depositBack(s)
+    return vehUsable(s) and vehHealth(s) >= Config.Deposit.refundMinHealth and scooterReturned(s)
+end
 
--- the last job's restaurant, store and doors are remembered; the next offer skips them
+local function settleDeposit(src, s, refund, online)
+    Bridge.settleDeposit(src, s, refund, online)
+    s.deposit = nil
+end
+
 local function remember(s, job)
     s.lastRest = job.rest
     s.lastStore = isMarket(job) and job.market.store.key or nil
@@ -208,7 +137,6 @@ local function pickRestaurant(s)
     return list[math.random(#list)]
 end
 
--- a few dishes from the restaurant's menu for one order ('2x Fries, Cola'), nil without a menu
 local function pickItems(rest)
     local menu = rest and rest.menu
     if type(menu) ~= 'table' or #menu == 0 then return nil end
@@ -224,9 +152,6 @@ local function pickItems(rest)
     return table.concat(parts, ', ')
 end
 
--- from = where the order is collected, fromKey = its route key ('r:<id>' or 's:<store key>'). Aims at a random length
--- in the range and keeps the door whose route comes closest to it, so short and long trips both turn up. Each order
--- carries its pay multiplier (restaurant x rush x surge; market orders add Config.Market.payMult) and its labels.
 local function buildOrder(from, used, fromKey, mult)
     if #Doors == 0 then return nil end
     local lo, hi = Config.DoorRouteM[1], Config.DoorRouteM[2]
@@ -257,13 +182,12 @@ local function buildOrder(from, used, fromKey, mult)
         meters = math.floor(meters),
         base = P.base + meters / 1000.0 * P.perKm,
         tip = math.random(P.tip[1], math.max(P.tip[1], P.tip[2])),
-        mult = math.min(3.0, (mult or 1.0) * (1.0 + surge)), -- every multiplier together, capped
+        mult = math.min(3.0, (mult or 1.0) * (1.0 + surge)),
         surge = zone,
         mood = mood,
     }
 end
 
--- nearest-neighbour stop order; returns the ride length through every door
 local function orderStops(from, orders, fromKey)
     local left, sorted, total = {}, {}, 0.0
     for i, o in ipairs(orders) do left[i] = o end
@@ -276,7 +200,7 @@ local function orderStops(from, orders, fromKey)
         local o = table.remove(left, bestK)
         sorted[#sorted + 1] = o
         total = total + bestM
-        from, fromKey = o.door.coords, nil -- door to door: no measured key
+        from, fromKey = o.door.coords, nil
     end
     return sorted, total
 end
@@ -302,9 +226,9 @@ local function pickStore(s)
     return list[math.random(#list)]
 end
 
-local function buildList()
+local function buildList(store)
     local pool = {}
-    for i, it in ipairs(Market.items) do pool[i] = it end
+    for _, it in ipairs(Market.itemsAt(store)) do pool[#pool + 1] = it end
     for i = #pool, 2, -1 do
         local j = math.random(i)
         pool[i], pool[j] = pool[j], pool[i]
@@ -319,38 +243,38 @@ local function buildList()
     return lines, estimate
 end
 
+local function rushFor(s)
+    local rush, label = Bonus.rush()
+    rush = rush * (s.premium and (1 + (Config.Ratings.premiumBonus or 0)) or 1.0) * (1 + History.perks(s).payBonus)
+    return rush, label
+end
+
 local function buildMarketOffer(src, s)
     local store = pickStore(s)
     if not store then return nil end
-    local rush, rushLabel = Bonus.rush()
-    rush = rush * (s.premium and (1 + (Config.Ratings.premiumBonus or 0)) or 1.0) * (1 + History.perks(s).payBonus)
+    local rush, rushLabel = rushFor(s)
     local o = buildOrder(store.coords, usedDoors(s), 's:' .. store.key, rush * (MK.payMult or 1.0))
     if not o then return nil end
-    local lines, estimate = buildList()
+    local lines, estimate = buildList(store)
     if #lines == 0 then return nil end
     o.batchBonus = 0.0
     o.payMin = clampPay(o.base, o.mult)
     o.payMax = clampPay((o.base + P.tip[2]) * (1 + P.bonusCap), o.mult)
     local c = pedCoords(src)
     return {
-        id = nextId('m'),
-        kind = 'market',
+        id = nextId('m'), kind = 'market',
         market = { store = store, lines = lines, estimate = estimate },
-        orders = { o },
-        rush = rushLabel,
-        premium = s.premium or nil,
+        orders = { o }, rush = rushLabel, premium = s.premium or nil,
         rideM = o.meters,
         pickupM = c and math.floor(routeDistance(c, store.coords)) or 0,
         parS = math.floor(o.meters / Config.ParSpeedMs + Config.ParBufferS),
-        payMin = o.payMin,
-        payMax = o.payMax,
+        payMin = o.payMin, payMax = o.payMax,
         expiresAt = os.time() + OF.timeoutS,
     }
 end
 
 local function buildOffer(src, s)
     local perks = History.perks(s)
-    -- posted player orders go first, so no market roll while one waits
     if MK.enabled and Market.ready and perks.market and #PlayerOrders.queue == 0 and math.random() < MK.chance then
         local f = buildMarketOffer(src, s)
         if f then return f end
@@ -364,8 +288,7 @@ local function buildOffer(src, s)
     local count = 1
     if not posted and BA.enabled and perks.batch and BA.max >= 2 and math.random() < BA.chance then count = math.random(2, BA.max) end
     local used = usedDoors(s)
-    local rush, rushLabel = Bonus.rush()
-    rush = rush * (s.premium and (1 + (Config.Ratings.premiumBonus or 0)) or 1.0) * (1 + History.perks(s).payBonus)
+    local rush, rushLabel = rushFor(s)
     local orders = {}
     for _ = 1, count do
         local o = buildOrder(rest.front, used, 'r:' .. rest.id, rush * (tonumber(rest.payMult) or 1.0))
@@ -392,22 +315,14 @@ local function buildOffer(src, s)
 
     local c = pedCoords(src)
     return {
-        id = nextId('f'),
-        rest = restIdx,
-        orders = orders,
-        rush = rushLabel,
-        premium = s.premium or nil,
-        posted = posted,
+        id = nextId('f'), rest = restIdx, orders = orders, rush = rushLabel, premium = s.premium or nil, posted = posted,
         rideM = math.floor(rideM),
         pickupM = c and math.floor(routeDistance(c, rest.front)) or 0,
         parS = math.floor(rideM / Config.ParSpeedMs + Config.ParBufferS * #orders),
-        payMin = payMin,
-        payMax = payMax,
+        payMin = payMin, payMax = payMax,
         expiresAt = os.time() + OF.timeoutS,
     }
 end
-
--- Public state ---------------------------------------------------------------------------------------------
 
 local function publicMarket(x)
     if not isMarket(x) then return nil end
@@ -427,8 +342,8 @@ local function publicOffer(f)
         }
     end
     return {
-        id = f.id, rest = f.rest, kind = f.kind, market = publicMarket(f), orders = orders, rideM = f.rideM, rush = f.rush,
-        premium = f.premium,
+        id = f.id, rest = f.rest, restLabel = not isMarket(f) and placeLabel(f) or nil, kind = f.kind,
+        market = publicMarket(f), orders = orders, rideM = f.rideM, rush = f.rush, premium = f.premium,
         pickupM = f.pickupM, parS = f.parS,
         payMin = f.payMin, payMax = f.payMax, left = math.max(0, f.expiresAt - os.time()), window = OF.timeoutS,
     }
@@ -438,7 +353,6 @@ local function publicJob(job)
     if not job then return nil end
     local now = os.time()
     local orders = {}
-    -- a market order's door is known from the start (the courier may go there once the list is complete)
     local doorsOpen = job.phase == 'deliver' or isMarket(job)
     for i, o in ipairs(job.orders) do
         orders[i] = {
@@ -448,7 +362,8 @@ local function publicJob(job)
         }
     end
     return {
-        id = job.id, rest = job.rest, kind = job.kind, market = publicMarket(job), visited = job.visited or nil,
+        id = job.id, rest = job.rest, restLabel = not isMarket(job) and placeLabel(job) or nil, kind = job.kind,
+        market = publicMarket(job), visited = job.visited or nil,
         phase = job.phase, orders = orders, parS = job.parS,
         elapsed = job.pickedAt and (now - job.pickedAt) or nil,
         warmS = job.warmS,
@@ -460,6 +375,7 @@ local function buildState(src, stats)
     local s = sessions[src]
     local state = { onDuty = s ~= nil, deposit = Config.Deposit.amount }
     if stats then state.deliveries, state.today, state.total = stats.deliveries, stats.today, stats.earned end
+    state.allowOwn = Config.Vehicle.allowOwn ~= false
     if s then
         state.mode = s.mode
         state.netId = s.netId
@@ -479,16 +395,77 @@ local function buildState(src, stats)
     end
     return state
 end
+Delivery.buildState = buildState
+
+local function route(src, s)
+    local job = s and s.job
+    if not job then
+        World.dropBlip(src, 'route')
+        for _, o in ipairs((s and s.lastRouteOrders) or {}) do World.dropBlip(src, 'stop:' .. o) end
+        if s then s.lastRouteOrders = nil end
+        return
+    end
+    local stops = {}
+    local target, label
+    if job.phase == 'pickup' then
+        local r = Config.Restaurants[job.rest]
+        target, label = r and r.front, r and r.label
+    elseif isMarket(job) and job.phase == 'shop' then
+        target, label = job.market.store.coords, job.market.store.label
+        local o = job.orders[1]
+        if o and not o.delivered then stops[#stops + 1] = { o = o, n = nil } end
+    else
+        local c = pedCoords(src)
+        local best, bestD
+        for i, o in ipairs(job.orders) do
+            if not o.delivered then
+                local d = c and #(c.xy - o.door.coords.xy) or 0
+                if not bestD or d < bestD then best, bestD = { o = o, n = i }, d end
+            end
+        end
+        if best then
+            target = best.o.door.coords
+            label = #job.orders > 1 and L('blip_stop', best.n, best.o.door.label or L('door_fallback')) or (best.o.door.label or L('title'))
+            for i, o in ipairs(job.orders) do
+                if not o.delivered and o ~= best.o then stops[#stops + 1] = { o = o, n = i } end
+            end
+        end
+    end
+    if target then
+        World.blip(src, 'route', { coords = vector3(target.x + 0.0, target.y + 0.0, target.z + 0.0), label = label or L('title'),
+            sprite = 1, route = true, scale = 0.9 })
+    else
+        World.dropBlip(src, 'route')
+    end
+    local shown = {}
+    for _, st in ipairs(stops) do
+        shown[#shown + 1] = st.o.id
+        World.blip(src, 'stop:' .. st.o.id, { coords = vector3(st.o.door.coords.x, st.o.door.coords.y, st.o.door.coords.z),
+            label = st.n and L('blip_stop', st.n, st.o.door.label or L('door_fallback')) or (st.o.door.label or L('door_fallback')),
+            sprite = 1, scale = 0.75 })
+    end
+    for _, id in ipairs(s.lastRouteOrders or {}) do
+        local still = false
+        for _, x in ipairs(shown) do if x == id then still = true end end
+        if not still then World.dropBlip(src, 'stop:' .. id) end
+    end
+    s.lastRouteOrders = shown
+end
 
 local function push(src)
-    if sessions[src] then TriggerClientEvent('pure-delivery:client:state', src, buildState(src)) end
+    local s = sessions[src]
+    local state = buildState(src)
+    TriggerClientEvent('pure-delivery:client:state', src, state)
+    Phone.push(src, state)
+    if IsWhip then route(src, s) end
 end
+Delivery.push = push
+
+local function pushSoon(src) CreateThread(function() push(src) end) end
 
 local function scheduleNext(s, extraS)
     s.nextOfferAt = os.time() + between(OF.intervalS) + (extraS or 0)
 end
-
--- Offers ---------------------------------------------------------------------------------------------------
 
 local function sendOffer(src, s)
     local f = buildOffer(src, s)
@@ -499,7 +476,8 @@ local function sendOffer(src, s)
     s.offer = f
     push(src)
     hook('onOffer', src, publicOffer(f))
-    PhoneNotify(src, isMarket(f) and L('ph_title_market') or L('ph_title'), L('ph_body', placeLabel(f), f.payMin, f.payMax))
+    Phone.offer(src, publicOffer(f), isMarket(f) and L('ph_title_market') or L('ph_title'),
+        L('ph_body', placeLabel(f), f.payMin, f.payMax))
     debug(('%s offer %s: %s, %d order(s), $%d-%d'):format(who(src), f.id, placeLabel(f), #f.orders, f.payMin, f.payMax))
 end
 
@@ -507,6 +485,7 @@ local function dropOffer(src, s, why)
     local f = s.offer
     if not f then return end
     s.offer = nil
+    Phone.offerGone(src)
     PlayerOrders.requeue(f.posted)
     s.lastOfferRest = f.rest
     s.lastOfferStore = isMarket(f) and f.market.store.key or nil
@@ -526,25 +505,38 @@ local function dropOffer(src, s, why)
     end
 end
 
--- Shift ----------------------------------------------------------------------------------------------------
+local function active()
+    local list = {}
+    for src, s in pairs(sessions) do list[#list + 1] = { src = src, s = s } end
+    return list
+end
+
+local function requeuePosted(s)
+    if s.job and s.job.posted and not s.job.posted.paid then PlayerOrders.requeue(s.job.posted) end
+    if s.offer and s.offer.posted then PlayerOrders.requeue(s.offer.posted) end
+end
 
 local function endShift(src, reason)
     local s = sessions[src]
     if not s then return end
     sessions[src] = nil
+    local stopping = reason == 'restart'
     Market.closeLedger(src)
-
-    local refund = false
-    if s.depositPaid then
-        refund = reason == 'restart' or s.spawning
-            or (reason ~= 'abandon' and vehUsable(s) and vehHealth(s) >= Config.Deposit.refundMinHealth and scooterReturned(s))
-    end
+    World.clearCourier(src)
+    Bridge.clockOff(src)
     local online = reason ~= 'drop' and GetPlayerName(src) ~= nil
-    despawnScooter(s, online and src or nil)
-    if refund then refundDeposit(src, s.id, online) end
+    if online and not stopping then Bridge.dropBag(src) end
+
+    local held, refund = s.deposit, false
+    if held then
+        refund = stopping or s.spawning or (reason ~= 'abandon' and depositBack(s))
+        if not (stopping and IsWhip) then settleDeposit(src, s, refund, online) end
+    end
+    if not (stopping and IsWhip) then Bridge.deleteScooter(s, online and src or nil) end
 
     if online then
         TriggerClientEvent('pure-delivery:client:ended', src)
+        Phone.push(src, { onDuty = false })
         if Config.Summary and Config.Summary.enabled and s.orders > 0 then
             TriggerClientEvent('pure-delivery:client:summary', src, {
                 orders = s.orders, earned = s.earned, tips = s.tips or 0, best = s.best or 0,
@@ -556,46 +548,48 @@ local function endShift(src, reason)
             notify(src, L('abandon_end'), 'error')
         else
             notify(src, L('clocked_off', s.orders, s.earned), 'success')
-            if s.depositPaid then
-                notify(src, refund and L('refund', Config.Deposit.amount) or L('no_refund'), refund and 'success' or 'error')
-            end
+            if held then notify(src, refund and L('refund', held) or L('no_refund'), refund and 'success' or 'error') end
         end
     end
-    hook('onShiftEnd', src, { reason = reason, orders = s.orders, earned = s.earned, identifier = s.id })
-    if s.job and s.job.posted and not s.job.posted.paid then PlayerOrders.requeue(s.job.posted) end
-    if s.offer and s.offer.posted then PlayerOrders.requeue(s.offer.posted) end
+    hook('onShiftEnd', src, { reason = reason, orders = s.orders, earned = s.earned, identifier = s.id, charId = IsWhip and s.id or nil })
+    requeuePosted(s)
+    if online and not stopping then Bridge.log(src, 'delivery_shift_end', ('%s: %d orders, $%d'):format(reason, s.orders, s.earned)) end
     Discord.log('shifts', ('%s signed off (%s): %d orders, $%d'):format(who(src), reason, s.orders, s.earned))
     debug(('%s shift ended (%s): %d orders, $%d'):format(who(src), reason, s.orders, s.earned))
 end
+Delivery.endShift = endShift
 
-RPC.register('state', function(src)
+RPC.register('state', { rateLimit = 300, burst = 4, whileDead = true }, function(src)
     local id = Bridge.identifier(src)
     if not id then return nil end
     return buildState(src, Storage.getStats(id))
 end)
 
-RPC.register('clockOn', function(src, mode)
-    if not rateOk(src) then return { ok = false } end
+local function clockOn(src, mode)
     if sessions[src] then return { ok = false, err = L('already_on') } end
-    if mode ~= 'scooter' and mode ~= 'own' then return { ok = false } end
+    if mode == 'own' and Config.Vehicle.allowOwn == false then return { ok = false, err = L('own_not_allowed') } end
     local id = Bridge.identifier(src)
     if not id then return { ok = false } end
+    if not pedNear(src, Config.JobCenter.ped, Config.JobCenter.radius) then return { ok = false, err = L('too_far_center') } end
     local allowed, why = Bridge.canWork(src)
     if not allowed then return { ok = false, err = why } end
-    if not pedNear(src, Config.JobCenter.ped, Config.JobCenter.radius) then return { ok = false, err = L('too_far_center') } end
+    if sessions[src] then return { ok = false, err = L('already_on') } end
 
-    -- the session exists before anything yields, so a second sign-on can't take a second deposit
     local s = { id = id, mode = mode, streak = 0, earned = 0, orders = 0, deliveries = 0, awayS = 0, missed = 0, spawning = true }
     sessions[src] = s
+    Bridge.startSession(src, s)
 
-    local dep = Config.Deposit
-    if mode == 'scooter' and dep.amount > 0 and Bridge.hasMoney() then
-        if Bridge.getMoney(src, dep.account) < dep.amount
-            or not Bridge.removeMoney(src, dep.account, dep.amount, 'pure-delivery deposit') then
-            if sessions[src] == s then sessions[src] = nil end
-            return { ok = false, err = L('no_money', dep.amount, dep.account) }
-        end
-        s.depositPaid = true
+    local function cancel(err)
+        if sessions[src] == s then sessions[src] = nil end
+        Bridge.deleteScooter(s, src)
+        if s.deposit then settleDeposit(src, s, true, GetPlayerName(src) ~= nil) end
+        return { ok = false, err = err }
+    end
+
+    if mode == 'scooter' then
+        local ok, depositWhy = Bridge.takeDeposit(src, s)
+        if not ok then return cancel(depositWhy) end
+        if not sessionOk(src, s) then return cancel() end
     end
 
     s.deliveries = Storage.getStats(id).deliveries
@@ -606,31 +600,29 @@ RPC.register('clockOn', function(src, mode)
     end
 
     if mode == 'scooter' then
-        local spawned = false
-        if sessions[src] == s then spawned = spawnScooter(src, s, Config.JobCenter.scooter) end
-        s.spawning = false
-        if sessions[src] ~= s then
-            despawnScooter(s)
-            return { ok = false }
-        end
-        if not spawned then
-            sessions[src] = nil
-            if s.depositPaid then refundDeposit(src, id, true) end
-            return { ok = false, err = L('scooter_failed') }
-        end
-        notify(src, s.depositPaid and L('clocked_on_scooter', dep.amount) or L('clocked_on_scooter_free'), 'success')
+        local spawned = sessionOk(src, s) and spawnScooter(src, s)
+        if not sessionOk(src, s) then return cancel() end
+        if not spawned then return cancel(L('scooter_failed')) end
+        notify(src, s.deposit and L('clocked_on_scooter', s.deposit) or L('clocked_on_scooter_free'), 'success')
     else
-        s.spawning = false
-        if sessions[src] ~= s then return { ok = false } end
+        if not sessionOk(src, s) then return cancel() end
         notify(src, L('clocked_on_own'), 'success')
     end
+    s.spawning = false
     s.nextOfferAt = os.time() + between(OF.firstS)
+    Bridge.clockOn(src)
+    if sessions[src] ~= s then return { ok = false } end
+    Bridge.wearBag(src)
     hook('onShiftStart', src, mode)
+    Bridge.log(src, 'delivery_shift_start', mode)
     Discord.log('shifts', ('%s signed on (%s)'):format(who(src), mode))
+    pushSoon(src)
     return { ok = true, state = buildState(src, Storage.getStats(id)) }
-end)
+end
 
-RPC.register('clockOff', function(src)
+RPC.register('clockOn', { rateLimit = 2000, params = { { 'mode', 'enum', { 'scooter', 'own' } } } }, clockOn)
+
+RPC.register('clockOff', { rateLimit = 1000, whileDead = true }, function(src)
     local s = sessions[src]
     if not s then return { ok = false, err = L('not_on') } end
     if s.job then remember(s, s.job) end
@@ -638,16 +630,32 @@ RPC.register('clockOff', function(src)
     return { ok = true }
 end)
 
--- Offer actions --------------------------------------------------------------------------------------------
+RPC.register('accept', { rateLimit = 250, params = { { 'offerId', 'string', 40 } } }, function(src, offerId) return Delivery.accept(src, offerId) end)
+RPC.register('decline', { rateLimit = 250, params = { { 'offerId', 'string', 40 } } }, function(src, offerId) return Delivery.decline(src, offerId) end)
+RPC.register('pause', { rateLimit = 500 }, function(src) return Delivery.pause(src) end)
+RPC.register('abandon', { rateLimit = 500 }, function(src) return Delivery.abandon(src) end)
 
-RPC.register('accept', function(src, offerId)
+RPC.register('marketReady', { rateLimit = 2000 }, function(src)
     local s = sessions[src]
-    if not s or not rateOk(src) then return { ok = false } end
+    local job = s and s.job
+    if not isMarket(job) or job.phase ~= 'shop' then return { ok = false } end
+    if not checkVisit(src, job) then return { ok = false } end
+    if #Market.missing(src, job.market.lines) > 0 then return { ok = false } end
+    if s.job ~= job or job.phase ~= 'shop' then return { ok = false } end
+    job.phase, job.pickedAt = 'deliver', os.time()
+    notify(src, L('market_ready'), 'success')
+    pushSoon(src)
+    return { ok = true, state = buildState(src) }
+end)
+
+function Delivery.accept(src, offerId)
+    local s = sessions[src]
+    if not s then return { ok = false } end
     if s.job then return { ok = false, err = L('order_busy') } end
     local f = s.offer
-    -- a 2 s grace for the key press travelling while the timer ran out
     if not f or f.id ~= offerId or os.time() > f.expiresAt + 2 then return { ok = false, err = L('order_unknown') } end
     s.offer, s.missed, s.lastOfferRest, s.lastOfferStore = nil, 0, nil, nil
+    Phone.offerGone(src)
     local now = os.time()
     if isMarket(f) then
         s.job = {
@@ -655,32 +663,36 @@ RPC.register('accept', function(src, offerId)
             acceptedAt = now, timeoutS = Config.OrderTimeoutS + (MK.extraTimeoutS or 0),
         }
         Market.openLedger(src)
+        World.doorPrompts(src, f.orders[1])
         notify(src, L('order_taken_market', placeLabel(f)), 'success')
-        return { ok = true, state = buildState(src) }
-    end
-    if f.posted then PlayerOrders.accepted(f.posted) end
-    s.job = {
-        id = f.id, rest = f.rest, orders = f.orders, parS = f.parS, phase = 'pickup', posted = f.posted,
-        acceptedAt = now, timeoutS = Config.OrderTimeoutS + BA.extraTimeoutS * (#f.orders - 1),
-    }
-    if #f.orders > 1 then
-        notify(src, L('order_taken_batch', #f.orders, placeLabel(f)), 'success')
     else
-        notify(src, L('order_taken', placeLabel(f)), 'success')
+        if f.posted then PlayerOrders.accepted(f.posted) end
+        s.job = {
+            id = f.id, rest = f.rest, orders = f.orders, parS = f.parS, phase = 'pickup', posted = f.posted,
+            acceptedAt = now, timeoutS = Config.OrderTimeoutS + BA.extraTimeoutS * (#f.orders - 1),
+        }
+        World.collectPrompt(src, f.rest)
+        if #f.orders > 1 then
+            notify(src, L('order_taken_batch', #f.orders, placeLabel(f)), 'success')
+        else
+            notify(src, L('order_taken', placeLabel(f)), 'success')
+        end
     end
+    pushSoon(src)
     return { ok = true, state = buildState(src) }
-end)
+end
 
-RPC.register('decline', function(src, offerId)
+function Delivery.decline(src, offerId)
     local s = sessions[src]
-    if not s or not s.offer or s.offer.id ~= offerId or not rateOk(src) then return { ok = false } end
+    if not s or not s.offer or s.offer.id ~= offerId then return { ok = false } end
     dropOffer(src, s, 'decline')
+    pushSoon(src)
     return { ok = true, state = buildState(src) }
-end)
+end
 
-RPC.register('pause', function(src)
+function Delivery.pause(src)
     local s = sessions[src]
-    if not s or not rateOk(src) then return { ok = false } end
+    if not s then return { ok = false } end
     if s.paused then
         s.paused, s.missed = nil, 0
         s.nextOfferAt = os.time() + between(OF.firstS)
@@ -690,56 +702,40 @@ RPC.register('pause', function(src)
         dropOffer(src, s, 'pause')
         notify(src, L('offers_paused_manual'))
     end
+    pushSoon(src)
     return { ok = true, state = buildState(src) }
-end)
+end
 
--- Job actions ----------------------------------------------------------------------------------------------
+local function clearJobPrompts(src, job)
+    World.dropPrompt(src, 'collect')
+    for _, o in ipairs(job.orders) do
+        World.dropPrompt(src, 'door:' .. o.id)
+        World.dropPrompt(src, 'kerb:' .. o.id)
+    end
+end
 
-RPC.register('abandon', function(src)
+function Delivery.abandon(src)
     local s = sessions[src]
-    if not s or not s.job or not rateOk(src) then return { ok = false } end
+    if not s or not s.job then return { ok = false } end
     local job = s.job
     s.job, s.streak = nil, 0
     remember(s, job)
+    clearJobPrompts(src, job)
     PlayerOrders.requeue(job.posted)
     Market.closeLedger(src)
     scheduleNext(s, OF.declineCooldownS)
     notify(src, isMarket(job) and L('market_abandoned') or L('order_abandoned'), 'error')
+    pushSoon(src)
     return { ok = true, state = buildState(src) }
-end)
+end
 
-RPC.register('marketReady', function(src)
+local function pickup(src)
     local s = sessions[src]
     local job = s and s.job
-    if not isMarket(job) or job.phase ~= 'shop' or not rateOk(src) then return { ok = false } end
-    if not checkVisit(src, job) then return { ok = false } end
-    if #Market.missing(src, job.market.lines) > 0 then return { ok = false } end
-    job.phase, job.pickedAt = 'deliver', os.time()
-    notify(src, L('market_ready'), 'success')
-    return { ok = true, state = buildState(src) }
-end)
-
--- the shopping list's counts for clients whose inventory can't be read client side (display only)
-local countsAt = {}
-RPC.register('marketCounts', function(src)
-    local s = sessions[src]
-    local job = s and s.job
-    if not isMarket(job) then return nil end
-    local now = GetGameTimer()
-    if countsAt[src] and now - countsAt[src] < 2000 then return nil end
-    countsAt[src] = now
-    local out = {}
-    for _, l in ipairs(job.market.lines) do out[l.name] = Bridge.itemCount(src, l.name) end
-    return out
-end)
-
-RPC.register('pickup', function(src)
-    local s = sessions[src]
-    local job = s and s.job
-    if not job or job.phase ~= 'pickup' or not rateOk(src) then return { ok = false } end
+    if not job or job.phase ~= 'pickup' then return false end
     local rest = Config.Restaurants[job.rest]
     if not rest or not pedNear(src, rest.front, Config.FrontRadius) then
-        return { ok = false, err = L('wrong_restaurant', rest and rest.label or '?') }
+        return false, L('wrong_restaurant', rest and rest.label or '?')
     end
     job.phase, job.pickedAt = 'deliver', os.time()
     local F = Config.Food
@@ -748,15 +744,24 @@ RPC.register('pickup', function(src)
         if not thermal and F.thermalItem and F.thermalItem ~= '' then thermal = Bridge.itemCount(src, F.thermalItem) > 0 end
         job.warmS = (F.warmS or 480) + (thermal and (F.thermalExtraS or 0) or 0)
     end
+    World.dropPrompt(src, 'collect')
+    for _, o in ipairs(job.orders) do World.doorPrompts(src, o) end
     if #job.orders > 1 then
         notify(src, L('picked_batch', #job.orders), 'success')
     else
         notify(src, L('picked'), 'success')
     end
-    return { ok = true, state = buildState(src) }
-end)
+    return true
+end
 
--- how close to the door counts: farther from the driver's seat with kerbside hand-off on
+function Delivery.collect(src)
+    local ok, why = pickup(src)
+    if not ok then return false, why end
+    TriggerClientEvent('pure-delivery:client:sound', src, 'pickup')
+    push(src)
+    return true
+end
+
 local function doorReach(src)
     local CU = Config.Customers
     if CU and CU.enabled and CU.kerbside then
@@ -779,25 +784,22 @@ end
 
 local function missingText(miss) return L('market_missing', table.concat(miss, ', ')) end
 
--- the handover starts at the door (the progress bar); `deliver` must come most of HandoverMs later
-RPC.register('handover', function(src, orderId)
+local function canHand(src, orderId)
     local s = sessions[src]
     local job = s and s.job
-    if not doorOpen(job) or not rateOk(src) then return { ok = false } end
+    if not doorOpen(job) then return nil end
     local o = findOrder(job, orderId)
-    if not o or o.delivered then return { ok = false } end
-    if not pedNear(src, o.door.coords, doorReach(src)) then return { ok = false, err = L('too_far') } end
+    if not o or o.delivered then return nil end
+    if not pedNear(src, o.door.coords, doorReach(src)) then return nil, L('too_far') end
     if isMarket(job) then
-        if not checkVisit(src, job) then return { ok = false, err = L('market_visit_first') } end
+        if not checkVisit(src, job) then return nil, L('market_visit_first') end
         local miss = Market.missing(src, job.market.lines)
-        if #miss > 0 then return { ok = false, err = missingText(miss) } end
+        if #miss > 0 then return nil, missingText(miss) end
     end
-    job.handover = { id = o.id, at = GetGameTimer() }
-    return { ok = true }
-end)
+    return s, job, o
+end
 
 local function completeOrder(src, s, job, o)
-    -- settle before anything yields, so a second report finds the order delivered
     o.delivered = true
     job.handover = nil
 
@@ -821,6 +823,8 @@ local function completeOrder(src, s, job, o)
         Market.closeLedger(src)
         if not job.pickedAt then job.pickedAt = job.acceptedAt end
     end
+    World.dropPrompt(src, 'door:' .. o.id)
+    World.dropPrompt(src, 'kerb:' .. o.id)
 
     local elapsed = math.max(1, os.time() - job.pickedAt)
     local timeFrac = math.max(0.0, math.min(1.0, (job.parS - elapsed) / math.max(job.parS, 1) / 0.5))
@@ -828,9 +832,9 @@ local function completeOrder(src, s, job, o)
     if o.meters / elapsed > Config.MaxPlausibleSpeedMs then
         print(('[pure-delivery] SUSPECT %s id=%s: %dm in %ds, time bonus voided'):format(who(src), s.id, o.meters, elapsed))
         Discord.log('suspect', ('SUSPECT %s: %dm in %ds'):format(who(src), o.meters, elapsed))
+        Bridge.log(src, 'delivery_suspect', ('%dm in %ds'):format(o.meters, elapsed))
         timeBonus = 0.0
     end
-    -- order quality: cold food, careless ride, the customer's mood change the tip; each also costs a star
     local tip, notes, stars = o.tip, {}, 5
     local F, C, CU = Config.Food, Config.Care, Config.Customers
     if F and F.enabled and not isMarket(job) and job.warmS and elapsed > job.warmS then
@@ -878,11 +882,12 @@ local function completeOrder(src, s, job, o)
         scheduleNext(s)
     end
 
-    if pay > 0 and not Bridge.addMoney(src, Config.PayAccount, pay, 'pure-delivery order') then
+    local place = placeLabel(job)
+    if pay > 0 and not Bridge.addMoney(src, Config.PayAccount, pay, ('Courier delivery: %s'):format(place)) then
         print(('^1[pure-delivery] payout failed %s id=%s $%d^7'):format(who(src), s.id, pay))
         notify(src, L('pay_failed'), 'error')
     end
-    if refund > 0 and not Bridge.addMoney(src, MK.refundAccount or 'cash', refund, 'pure-delivery market refund') then
+    if refund > 0 and not Bridge.addMoney(src, MK.refundAccount or 'cash', refund, ('Market order refund: %s'):format(place)) then
         print(('^1[pure-delivery] market refund failed %s id=%s $%d^7'):format(who(src), s.id, refund))
         notify(src, L('pay_failed'), 'error')
     end
@@ -903,18 +908,19 @@ local function completeOrder(src, s, job, o)
     end
     s.tips = (s.tips or 0) + tip
     s.best = math.max(s.best or 0, s.streak)
-    History.record(src, s, { pay = pay, tip = tip, refund = refund, place = placeLabel(job), stars = rated })
+    History.record(src, s, { pay = pay, tip = tip, refund = refund, place = place, stars = rated })
 
     local rest = job.rest and Config.Restaurants[job.rest]
     local cut = 0
     if job.posted and not job.posted.paid then
         job.posted.paid = true
-        cut = PlayerOrders.delivered(job.posted, pay)
+        cut = PlayerOrders.delivered(job.posted, pay, s.id)
     end
-    Discord.log('payouts', ('%s delivered %s: $%d%s%s'):format(who(src), placeLabel(job), pay,
+    Bridge.log(src, 'delivery_paid', ('%s: $%d%s'):format(place, pay, refund > 0 and (' + $%d refund'):format(refund) or ''))
+    Discord.log('payouts', ('%s delivered %s: $%d%s%s'):format(who(src), place, pay,
         refund > 0 and (' + $%d refund'):format(refund) or '', cut > 0 and (' (business $%d)'):format(cut) or ''))
     hook('onDelivered', src, {
-        pay = pay, tip = o.tip, refund = refund, identifier = s.id, market = isMarket(job),
+        pay = pay, tip = tip, refund = refund, identifier = s.id, charId = IsWhip and s.id or nil, market = isMarket(job),
         restaurant = rest and rest.id or nil, store = isMarket(job) and job.market.store.label or nil,
     })
 
@@ -925,31 +931,87 @@ local function completeOrder(src, s, job, o)
         notify(src, capped and L('delivered_capped', pay) or L('delivered', pay, tip, math.floor(bonus * 100 + 0.5)), 'success')
     end
     if #notes > 0 then notify(src, table.concat(notes, ' ')) end
-    debug(('%s delivered %s: $%d + refund $%d (%ds / par %ds)'):format(who(src), placeLabel(job), pay, refund, elapsed, job.parS))
+    debug(('%s delivered %s: $%d + refund $%d (%ds / par %ds)'):format(who(src), place, pay, refund, elapsed, job.parS))
     return true
 end
 
-RPC.register('deliver', function(src, orderId)
-    local s = sessions[src]
-    local job = s and s.job
-    if not doorOpen(job) or not job.handover or not rateOk(src) then return { ok = false } end
-    local o = findOrder(job, orderId)
-    if not o or o.delivered or job.handover.id ~= o.id then return { ok = false } end
-    if GetGameTimer() - job.handover.at < Config.HandoverMs * 0.75 then return { ok = false } end
-    if not pedNear(src, o.door.coords, doorReach(src)) then return { ok = false } end
-    local done, err = completeOrder(src, s, job, o)
-    if not done then return { ok = false, err = err } end
-    return { ok = true, state = sessions[src] and buildState(src) or nil }
-end)
+if IsWhip then
+    function Delivery.hand(src, orderId)
+        local s, job, o = canHand(src, orderId)
+        if not s then return false, job end
+        if s.handing then return false end
+        s.handing = o.id
+        local inCar = GetVehiclePedIsIn(GetPlayerPed(src), false) ~= 0
+        CreateThread(function()
+            TriggerClientEvent('pure-delivery:client:handing', src, o.id, inCar)
+            local done, why = Whip.core:Progress(src, {
+                label = L('handover'), duration = Config.HandoverMs + (inCar and 2500 or 0),
+                anim = not inCar and { dict = 'mp_common', clip = 'givetake1_a' } or nil,
+                disable = { move = true, car = true, combat = true },
+                near = { coords = vector3(o.door.coords.x, o.door.coords.y, o.door.coords.z), range = doorReach(src) + 1.5 },
+            })
+            if s.handing == o.id then s.handing = nil end
+            if not sessionOk(src, s) or s.job ~= job or o.delivered then return end
+            if not done then
+                if why ~= 'busy' then notify(src, L('handover_cancel'), 'error') end
+                TriggerClientEvent('pure-delivery:client:handed', src, o.id, false)
+                return
+            end
+            local ok, err = completeOrder(src, s, job, o)
+            TriggerClientEvent('pure-delivery:client:handed', src, o.id, ok == true)
+            if not ok then notify(src, err, 'error') end
+            if sessions[src] then push(src) end
+        end)
+        return true
+    end
+else
+    RPC.register('pickup', { rateLimit = 250 }, function(src)
+        local ok, why = pickup(src)
+        if not ok then return { ok = false, err = why } end
+        pushSoon(src)
+        return { ok = true, state = buildState(src) }
+    end)
 
--- Offer clock (every second) ---------------------------------------------------------------------------------
+    RPC.register('handover', { rateLimit = 250, params = { { 'orderId', 'string', 40 } } }, function(src, orderId)
+        local s, job, o = canHand(src, orderId)
+        if not s then return { ok = false, err = job } end
+        if s.job ~= job or o.delivered then return { ok = false } end
+        job.handover = { id = o.id, at = GetGameTimer() }
+        return { ok = true }
+    end)
 
+    RPC.register('deliver', { rateLimit = 250, params = { { 'orderId', 'string', 40 } } }, function(src, orderId)
+        local s = sessions[src]
+        local job = s and s.job
+        if not doorOpen(job) or not job.handover then return { ok = false } end
+        local o = findOrder(job, orderId)
+        if not o or o.delivered or job.handover.id ~= o.id then return { ok = false } end
+        if GetGameTimer() - job.handover.at < Config.HandoverMs * 0.75 then return { ok = false } end
+        if not pedNear(src, o.door.coords, doorReach(src)) then return { ok = false } end
+        local done, err = completeOrder(src, s, job, o)
+        if not done then return { ok = false, err = err } end
+        if sessions[src] then pushSoon(src) end
+        return { ok = true, state = sessions[src] and buildState(src) or nil }
+    end)
+
+    RPC.register('marketCounts', { rateLimit = 2000 }, function(src)
+        local s = sessions[src]
+        local job = s and s.job
+        if not isMarket(job) then return nil end
+        local out = {}
+        for _, l in ipairs(job.market.lines) do out[l.name] = Bridge.itemCount(src, l.name) end
+        return out
+    end)
+end
+
+local lastSurge
 CreateThread(function()
     while true do
         Wait(1000)
         local now = os.time()
-        for src, s in pairs(sessions) do
-            if not s.spawning and not s.job then
+        for _, a in ipairs(active()) do
+            local src, s = a.src, a.s
+            if sessions[src] == s and not s.spawning and not s.job then
                 if s.offer then
                     if now > s.offer.expiresAt then
                         dropOffer(src, s, 'timeout')
@@ -960,10 +1022,21 @@ CreateThread(function()
                 end
             end
         end
+
+        local zones = Bonus.surgeZones()
+        local names = {}
+        for i, z in ipairs(zones) do names[i] = z.label end
+        local key = table.concat(names, ',')
+        if key ~= lastSurge then
+            lastSurge = key
+            if IsWhip then
+                World.surge(zones)
+            else
+                for _, a in ipairs(active()) do pushSoon(a.src) end
+            end
+        end
     end
 end)
-
--- Watcher: job timeout, store visit, scooter state, return-to-scooter timer (every 4 s) ---------------------
 
 local TICK = 4
 
@@ -971,12 +1044,15 @@ CreateThread(function()
     while true do
         Wait(TICK * 1000)
         local now = os.time()
-        for src, s in pairs(sessions) do
-            if not s.spawning then
+        for _, a in ipairs(active()) do
+            local src, s = a.src, a.s
+            if sessions[src] == s and not s.spawning then
+                if Bridge.bagMissing(src) then Bridge.wearBag(src) end
                 local job = s.job
-                if job and now - job.acceptedAt > job.timeoutS then
+                if job and not s.handing and now - job.acceptedAt > job.timeoutS then
                     s.job, s.streak = nil, 0
                     remember(s, job)
+                    clearJobPrompts(src, job)
                     PlayerOrders.requeue(job.posted)
                     Market.closeLedger(src)
                     scheduleNext(s, OF.declineCooldownS)
@@ -984,6 +1060,8 @@ CreateThread(function()
                     push(src)
                 elseif isMarket(job) and job.phase == 'shop' and not job.visited and checkVisit(src, job) then
                     push(src)
+                elseif IsWhip and job and job.phase == 'deliver' and #job.orders > 1 then
+                    route(src, s)
                 end
                 if job and s.job == job and job.phase == 'deliver' and Config.Care and Config.Care.enabled then
                     local ped = GetPlayerPed(src)
@@ -997,7 +1075,8 @@ CreateThread(function()
                     end
                 end
 
-                if s.mode == 'scooter' then
+                if s.mode == 'scooter' and sessions[src] == s then
+                    Bridge.trackDeposit(s, s.deposit ~= nil and depositBack(s))
                     if not vehUsable(s) then
                         if not s.lostNotified then
                             s.lostNotified = true
@@ -1005,7 +1084,19 @@ CreateThread(function()
                         end
                     else
                         local ped = GetPlayerPed(src)
-                        local away = ped == 0 or GetEntityHealth(ped) <= 0 or Player(src).state.isDead == true
+
+                        if IsWhip then
+                            if ped ~= 0 and GetVehiclePedIsIn(ped, false) ~= s.veh then
+                                local c = GetEntityCoords(s.veh)
+                                World.blip(src, 'scooter', { coords = vector3(c.x, c.y, c.z), label = L('blip_scooter'),
+                                    sprite = 226, color = 2, scale = 0.85 })
+                                s.blipShown = true
+                            elseif s.blipShown then
+                                World.dropBlip(src, 'scooter')
+                                s.blipShown = nil
+                            end
+                        end
+                        local away = ped == 0 or GetEntityHealth(ped) <= 0 or Bridge.isDead(src)
                             or #(GetEntityCoords(ped) - GetEntityCoords(s.veh)) > Config.Abandon.radius
                         if away then
                             s.awayS = s.awayS + TICK
@@ -1025,15 +1116,13 @@ CreateThread(function()
     end
 end)
 
--- Commands ---------------------------------------------------------------------------------------------------
-
-RegisterCommand(Config.Commands.admin, function(src)
+Bridge.command(Config.Commands.admin, { console = false }, function(src)
     if src == 0 then return end
     if not Bridge.isAdmin(src) then return notify(src, L('adm_denied'), 'error') end
     TriggerClientEvent('pure-delivery:client:adminMenu', src, Locations.adminData())
-end, false)
+end)
 
-RegisterCommand(Config.Commands.info, function(src)
+Bridge.command(Config.Commands.info, {}, function(src)
     if src ~= 0 and not Bridge.isAdmin(src) then return notify(src, L('adm_denied'), 'error') end
     local count = 0
     for id, s in pairs(sessions) do
@@ -1051,37 +1140,53 @@ RegisterCommand(Config.Commands.info, function(src)
         print(('[pure-delivery] %s (%s), streak %d, %d orders $%d, now: %s'):format(who(id), s.mode, s.streak, s.orders, s.earned, what))
     end
     if src ~= 0 then notify(src, L('info_count', count)) end
-end, false)
+end)
 
 exports('IsOnShift', function(src) return sessions[src] ~= nil end)
-exports('EndShift', function(src) endShift(src, 'manual') end)
-
--- Lifecycle ------------------------------------------------------------------------------------------------
-
-AddEventHandler('playerDropped', function()
-    local src = source
-    endShift(src, 'drop')
-    lastAct[src] = nil
+exports('EndShift', function(src)
+    if not sessions[src] then return false, 'Not on a shift' end
+    endShift(src, 'manual')
+    return true
 end)
+
+function Delivery.session(src) return sessions[src] end
+
+AddEventHandler('playerDropped', function() endShift(source, 'drop') end)
+
+Bridge.onUnloaded(function(src) endShift(src, 'drop') end)
+Bridge.onOffDuty(function(src) endShift(src, 'manual') end)
 
 AddEventHandler('onResourceStop', function(name)
     if name ~= RESOURCE then return end
-    for src in pairs(sessions) do endShift(src, 'restart') end
+    for _, a in ipairs(active()) do endShift(a.src, 'restart') end
 end)
 
-CreateThread(function()
+local function boot()
     Storage.init()
     Settings.load()
     Bridge.init()
-    Market.init()
+    Locations.load()
     Routes.load()
     History.init()
-    Bridge.onLoaded(payPendingRefund)
-    Bridge.onUnloaded(function(src) endShift(src, 'drop') end)
-    if Bridge.framework == 'standalone' then
-        AddEventHandler('playerJoining', function()
-            local src = source
-            SetTimeout(5000, function() payPendingRefund(src) end)
-        end)
-    end
-end)
+    Market.init()
+    RPC.start()
+    Phone.start()
+    World.build()
+end
+
+if IsWhip then
+    Whip.register(boot)
+    Whip.onCoreLost(function()
+        for _, a in ipairs(active()) do
+            sessions[a.src] = nil
+            Market.closeLedger(a.src)
+            requeuePosted(a.s)
+            TriggerClientEvent('pure-delivery:client:ended', a.src)
+        end
+        lastSurge = nil
+        World.lost()
+    end)
+    Whip.sayStarted()
+else
+    CreateThread(boot)
+end

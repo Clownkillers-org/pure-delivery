@@ -1,31 +1,40 @@
--- Market orders, shop data (server). With ox_inventory and Config.Market.oxShop the items, list prices and clerk spots
--- come from ox_inventory's data/shops.lua, and a buyItem hook records what a courier really paid during the order (for
--- the refund). Any other inventory uses Config.Market.items and Config.Market.stores; items missing on the server are
--- left out, and the refund uses the configured price.
-
 Market = { ready = false, stores = {}, items = {}, byName = {} }
 
 local MK = Config.Market
-local ledgers = {} -- [src] = { [itemName] = { { price = unit, count = n }, ... } }
+local ledgers = {}
 
 local function warn(msg) print(('^3[pure-delivery] market: %s^7'):format(msg)) end
 
-local function addItem(name, label, price)
-    if Market.byName[name] or type(price) ~= 'number' or price <= 0 then return end
-    if MK.maxItemPrice and MK.maxItemPrice > 0 and price > MK.maxItemPrice then return end
+function Market.addItem(name, label, price)
+    if type(price) ~= 'number' or price <= 0 then return false end
+    if (MK.maxItemPrice or 0) > 0 and price > MK.maxItemPrice then return false end
+    local known = Market.byName[name]
+    if known then
+        known.price = math.min(known.price, price)
+        return true
+    end
     local item = { name = name, label = label or name, price = price }
     Market.items[#Market.items + 1] = item
     Market.byName[name] = item
+    return true
 end
 
-local function addStore(coords, label)
+function Market.addStore(coords, label, key, goods)
     Market.stores[#Market.stores + 1] = {
-        key = ('%.1f,%.1f'):format(coords.x, coords.y), label = label,
+        key = key or ('%.1f,%.1f'):format(coords.x, coords.y), label = label, goods = goods,
         coords = vec3(coords.x + 0.0, coords.y + 0.0, (coords.z or 0.0) + 0.0),
     }
 end
 
--- ox_inventory's own shop: true when it was read
+function Market.itemsAt(store)
+    if not store.goods then return Market.items end
+    local out = {}
+    for _, it in ipairs(Market.items) do
+        if store.goods[it.name] then out[#out + 1] = { name = it.name, label = it.label, price = store.goods[it.name] } end
+    end
+    return out
+end
+
 local function loadOxShop()
     if Bridge.inventory ~= 'ox_inventory' or not MK.oxShop then return false end
     local raw = LoadResourceFile('ox_inventory', 'data/shops.lua')
@@ -38,10 +47,10 @@ local function loadOxShop()
         return false
     end
     for _, it in ipairs(shop.inventory) do
-        if type(it.name) == 'string' and not (MK.exclude or {})[it.name]
+        if type(it.name) == 'string' and not (MK.exclude or {})[it.name] and not Market.byName[it.name]
             and (not it.currency or it.currency == 'money') and not it.license and not it.grade and not it.count then
             local label = Bridge.itemLabel(it.name)
-            if label then addItem(it.name, label, it.price) end
+            if label then Market.addItem(it.name, label, it.price) end
         end
     end
     for _, spot in ipairs(shop.targets or shop.locations or {}) do
@@ -51,49 +60,50 @@ local function loadOxShop()
             for _, st in ipairs(MK.stores or {}) do
                 if #(vec2(c.x, c.y) - vec2(st.coords.x, st.coords.y)) <= 5.0 then label = st.label break end
             end
-            addStore(c, label)
+            Market.addStore(c, label)
         end
     end
     return true
 end
 
-local function loadShop()
-    Market.ready, Market.stores, Market.items, Market.byName = false, {}, {}, {}
-    if not MK.enabled then return end
-    if Bridge.inventory == 'none' then
-        warn('no inventory found, market orders are off')
-        return
-    end
+function Market.loadSource()
+    if Bridge.inventory == 'none' then return 'no inventory found, market orders are off' end
     if not loadOxShop() then
         for _, it in ipairs(MK.items or {}) do
-            if not (MK.exclude or {})[it.name] then
+            if not (MK.exclude or {})[it.name] and not Market.byName[it.name] then
                 local label = Bridge.itemLabel(it.name)
-                if label then addItem(it.name, it.label or label, it.price) end
+                if label then Market.addItem(it.name, it.label or label, it.price) end
             end
         end
-        for _, st in ipairs(MK.stores or {}) do addStore(st.coords, st.label) end
+        for _, st in ipairs(MK.stores or {}) do Market.addStore(st.coords, st.label) end
     end
-    if #Market.items == 0 or #Market.stores == 0 then
-        warn('no items or no stores, market orders are off')
-        return
-    end
+    return 'no items or no stores, market orders are off'
+end
+
+local function loadShops()
+    Market.ready, Market.stores, Market.items, Market.byName = false, {}, {}, {}
+    if not MK.enabled then return end
+    local why = Market.loadSource()
+    if #Market.items == 0 or #Market.stores == 0 then return warn(why) end
     Market.ready = true
     print(('[pure-delivery] market orders: %d stores, %d items'):format(#Market.stores, #Market.items))
 end
 
--- Purchase ledger (ox_inventory) -----------------------------------------------------------------------------
+function Market.bought(src, name, price, count)
+    local book = ledgers[src]
+    if not book or not Market.byName[name] then return end
+    price, count = tonumber(price), tonumber(count)
+    if not price or price < 0 or not count or count <= 0 then return end
+    local list = book[name] or {}
+    book[name] = list
+    if #list < 50 then list[#list + 1] = { price = price, count = math.floor(count) } end
+end
 
 local function registerHook()
     if not MK.enabled or Bridge.inventory ~= 'ox_inventory' or not MK.oxShop then return end
     local ok = pcall(function()
         exports.ox_inventory:registerHook('buyItem', function(payload)
-            local book = ledgers[payload.source]
-            if not book or payload.currency ~= 'money' or not Market.byName[payload.itemName] then return end
-            local price, count = tonumber(payload.price), tonumber(payload.count)
-            if not price or not count or count <= 0 then return end
-            local list = book[payload.itemName] or {}
-            book[payload.itemName] = list
-            if #list < 50 then list[#list + 1] = { price = price, count = math.floor(count) } end
+            if payload.currency == 'money' then Market.bought(payload.source, payload.itemName, payload.price, payload.count) end
         end, { typeFilter = { [MK.oxShop] = true } })
     end)
     if not ok then warn('could not register the ox_inventory buyItem hook; refunds use list prices') end
@@ -102,7 +112,6 @@ end
 function Market.openLedger(src) ledgers[src] = {} end
 function Market.closeLedger(src) ledgers[src] = nil end
 
--- the refund: units bought during the order at the price paid (oldest first), the rest at the list price
 function Market.refund(src, lines)
     local book = ledgers[src] or {}
     local total = 0
@@ -120,7 +129,6 @@ function Market.refund(src, lines)
     return math.floor(total + 0.5)
 end
 
--- what is missing from the player's inventory for the list
 function Market.missing(src, lines)
     local miss = {}
     for _, line in ipairs(lines) do
@@ -130,7 +138,6 @@ function Market.missing(src, lines)
     return miss
 end
 
--- takes exactly the listed items; all or nothing
 function Market.take(src, lines)
     local taken = {}
     for _, line in ipairs(lines) do
@@ -145,11 +152,20 @@ end
 
 function Market.init()
     Market.inited = true
-    loadShop()
+    loadShops()
     registerHook()
 end
 
--- the inventory restarted: its hooks are gone and its data may have changed
+local pending = false
+function Market.reloadSoon()
+    if pending or not Market.inited then return end
+    pending = true
+    SetTimeout(1000, function()
+        pending = false
+        loadShops()
+    end)
+end
+
 AddEventHandler('onResourceStart', function(name)
     if name ~= 'ox_inventory' or not Market.inited then return end
     SetTimeout(2000, Market.init)

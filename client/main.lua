@@ -1,13 +1,10 @@
--- pure-delivery client. Draws what the server says: the job center clerk (sign on / off), the clerks in front of the
--- restaurants (hand over accepted orders), the offer card with its accept / decline keys, the route markers, the paper
--- bag, the customers at their doors and the HUD. Every action goes to the server; the client never decides a time,
--- a distance or a payout.
-
 local RES = GetCurrentResourceName()
 local state = {}
 local scooterNet
-local clerks = {}      -- [restIdx] = ped
-local doors = {}       -- [orderId] = { point, ped, near, coords }
+local scooterBlip
+local surgeBlips, surgeKey = {}, ''
+local clerks = {}
+local doors = {}
 local extraBlips = {}
 local restBlips = {}
 local markerKey, markerAt, jobBlip
@@ -47,8 +44,9 @@ local function offer() return state.offer end
 
 local function since() return (GetGameTimer() - (state.receivedAt or GetGameTimer())) / 1000 end
 
-local function restLabel(idx)
-    local r = Config.Restaurants[idx]
+local function restLabel(x)
+    if x and x.restLabel then return x.restLabel end
+    local r = x and Config.Restaurants[x.rest]
     return r and r.label or '?'
 end
 
@@ -56,10 +54,9 @@ local function isMarket(x) return x ~= nil and x.kind == 'market' and x.market ~
 
 local function placeLabel(x)
     if isMarket(x) then return x.market.store or '?' end
-    return restLabel(x.rest)
+    return restLabel(x)
 end
 
--- a door's label: the admin's, else the street the game knows there
 local streetCache = {}
 local function doorLabel(o)
     if not o then return '-' end
@@ -90,26 +87,18 @@ local function itemCount(m)
     return n
 end
 
--- Sounds ----------------------------------------------------------------------------------------------------
-
-local SOUND_KVP = 'sounds_off'
-local soundsOff = GetResourceKvpInt(SOUND_KVP) == 1
-
-local function sound(name)
-    local cfg = Config.Sounds
-    if not cfg or not cfg.enabled or soundsOff then return end
-    SendNUIMessage({ action = 'sound', name = name, volume = cfg.volume or 0.25 })
-end
+local sound = Sounds.play
 
 RegisterCommand(Config.Commands.sounds, function()
     if not Config.Sounds.enabled then return notify(L('sounds_disabled'), 'error') end
-    soundsOff = not soundsOff
-    SetResourceKvpInt(SOUND_KVP, soundsOff and 1 or 0)
-    notify(soundsOff and L('sounds_off', Config.Commands.sounds) or L('sounds_on'))
+    Sounds.set(not Sounds.on())
+    notify(Sounds.on() and L('sounds_on') or L('sounds_off', Config.Commands.sounds))
     sound('accept')
 end, false)
 
--- Keys -----------------------------------------------------------------------------------------------------
+RegisterNetEvent('pure-delivery:client:sound', function(name)
+    if type(name) == 'string' then sound(name) end
+end)
 
 local KEY_NAMES = { BACK = 'Backspace', RETURN = 'Enter', SPACE = 'Space' }
 
@@ -121,8 +110,6 @@ end
 
 local function acceptKey() return keyLabel('pure_delivery_accept', Config.Offers.acceptKey) end
 local function declineKey() return keyLabel('pure_delivery_decline', Config.Offers.declineKey) end
-
--- HUD ------------------------------------------------------------------------------------------------------
 
 local function hudView()
     if not state.onDuty then return nil end
@@ -148,7 +135,7 @@ local function hudView()
     else
         if #j.orders > 1 then view.sub = L('h_orders', #j.orders) end
         if j.phase == 'pickup' then
-            view.step = L('h_go', restLabel(j.rest))
+            view.step = L('h_go', restLabel(j))
         else
             local nextO
             view.stops = {}
@@ -178,8 +165,6 @@ local function refreshHud()
         hudShown = view ~= nil
     end
 end
-
--- Offer card -----------------------------------------------------------------------------------------------
 
 local function offerView(f)
     local base = {
@@ -219,7 +204,7 @@ local function offerView(f)
     end
     base.kind = 'food'
     base.eyebrow = L('o_eyebrow')
-    base.title = restLabel(f.rest)
+    base.title = restLabel(f)
     base.tag = #f.orders > 1 and L('ui_tag_batch', #f.orders) or nil
     base.meta = { L('o_pickup', (f.pickupM or 0) / 1000.0), L('o_route', (f.rideM or 0) / 1000.0), eta }
     base.stops = {}
@@ -245,8 +230,6 @@ local function refreshOffer()
     end
 end
 
--- Route markers --------------------------------------------------------------------------------------------
-
 local function removeJobBlip()
     if jobBlip and DoesBlipExist(jobBlip) then RemoveBlip(jobBlip) end
     jobBlip = nil
@@ -262,7 +245,7 @@ end
 local function clearMarker()
     removeJobBlip()
     clearExtraBlips()
-    -- only the waypoint this script set (still at our target), never one the player set by hand
+
     if markerKey and markerAt and IsWaypointActive() then
         local wp = GetBlipInfoIdCoord(GetFirstBlipInfoId(8))
         if #(vec2(wp.x, wp.y) - vec2(markerAt.x, markerAt.y)) < 5.0 then SetWaypointOff() end
@@ -287,6 +270,7 @@ local function routeBlip(coords, scale, number)
 end
 
 local function setMarker(key, coords, number)
+    if IsWhip then return end
     if markerKey == key and jobBlip and DoesBlipExist(jobBlip) then return end
     removeJobBlip()
     markerKey, markerAt = key, vec3(coords.x + 0.0, coords.y + 0.0, (coords.z or 0.0) + 0.0)
@@ -294,7 +278,7 @@ local function setMarker(key, coords, number)
     SetBlipRoute(jobBlip, true)
     SetBlipRouteColour(jobBlip, Config.Blips.routeColour or 5)
     SetNewWaypoint(markerAt.x, markerAt.y)
-    -- the game sometimes drops a fresh waypoint: set it again for a few seconds while still away
+
     CreateThread(function()
         for _ = 1, 6 do
             Wait(1000)
@@ -307,13 +291,68 @@ end
 
 local function setExtraBlips(j)
     clearExtraBlips()
-    if #j.orders < 2 then return end
+    if IsWhip or #j.orders < 2 then return end
     for i, o in ipairs(j.orders) do
         if o.door and not o.delivered and o.id ~= nextOrderId then extraBlips[o.id] = routeBlip(o.door, 0.75, i) end
     end
 end
 
--- Paper bag in hand (delivering, on foot) ----------------------------------------------------------------------
+local function clearSurgeBlips()
+    for _, b in ipairs(surgeBlips) do
+        if DoesBlipExist(b) then RemoveBlip(b) end
+    end
+    surgeBlips, surgeKey = {}, ''
+end
+
+local function setSurgeBlips()
+    if IsWhip then return end
+    local zones = state.onDuty and state.surge and state.surge.zones or {}
+    local names = {}
+    for i, z in ipairs(zones) do names[i] = z.label end
+    local key = table.concat(names, ',')
+    if key == surgeKey then return end
+    clearSurgeBlips()
+    surgeKey = key
+    for i, z in ipairs(zones) do
+        local b = AddBlipForCoord(z.x, z.y, 0.0)
+        SetBlipSprite(b, 1)
+        SetBlipColour(b, 1)
+        SetBlipScale(b, 1.1)
+        nameBlip(b, L('b_surge', z.label, state.surge.bonus))
+        surgeBlips[i] = b
+    end
+end
+
+local function clearScooterBlip()
+    if scooterBlip and DoesBlipExist(scooterBlip) then RemoveBlip(scooterBlip) end
+    scooterBlip = nil
+end
+
+local function watchScooter(netId)
+    CreateThread(function()
+        while state.onDuty and scooterNet == netId do
+            local veh = NetworkDoesNetworkIdExist(netId) and NetToVeh(netId) or 0
+            if veh ~= 0 and DoesEntityExist(veh) then
+                if GetVehiclePedIsIn(ped(), false) == veh then
+                    clearScooterBlip()
+                else
+                    local c = GetEntityCoords(veh)
+                    if scooterBlip then
+                        SetBlipCoords(scooterBlip, c.x, c.y, c.z)
+                    else
+                        scooterBlip = AddBlipForCoord(c.x, c.y, c.z)
+                        SetBlipSprite(scooterBlip, 226)
+                        SetBlipColour(scooterBlip, 2)
+                        SetBlipScale(scooterBlip, 0.85)
+                        nameBlip(scooterBlip, L('blip_scooter'))
+                    end
+                end
+            end
+            Wait(1000)
+        end
+        clearScooterBlip()
+    end)
+end
 
 local function removeBag()
     if bagObj and DoesEntityExist(bagObj) then DeleteEntity(bagObj) end
@@ -337,7 +376,7 @@ local function watchBag()
     if bagThread then return end
     bagThread = true
     CreateThread(function()
-        while job() and job().phase == 'deliver' do
+        while job() and job().phase == 'deliver' and not (IsWhip and isMarket(job())) do
             if inVehicle() then removeBag() else attachBag() end
             Wait(500)
         end
@@ -345,8 +384,6 @@ local function watchBag()
         bagThread = false
     end)
 end
-
--- Customers at the doors -----------------------------------------------------------------------------------
 
 local function deletePed(p)
     if p and DoesEntityExist(p) then DeleteEntity(p) end
@@ -356,7 +393,7 @@ local function removeDoor(id, fade)
     local d = doors[id]
     if not d then return end
     doors[id] = nil
-    Bridge.removeZoneTarget('pd_door_' .. id)
+    if not IsWhip then Bridge.removeZoneTarget('pd_door_' .. id) end
     if d.point then d.point.remove() end
     local p = d.ped
     if not p or not DoesEntityExist(p) then return end
@@ -376,13 +413,22 @@ local function removeAllDoors(fade)
     for id in pairs(doors) do removeDoor(id, fade) end
 end
 
-local act -- forward
+local act
 
 local function jobOrder(id)
     local j = job()
     if not j then return nil end
     for _, o in ipairs(j.orders) do
         if o.id == id then return o end
+    end
+end
+
+local function customerTakes(customer)
+    RequestAnimDict('mp_common')
+    local deadline = GetGameTimer() + 1000
+    while not HasAnimDictLoaded('mp_common') and GetGameTimer() < deadline do Wait(0) end
+    if DoesEntityExist(customer) then
+        TaskPlayAnim(customer, 'mp_common', 'givetake1_b', 8.0, 8.0, 1500, 0, 0, false, false, false)
     end
 end
 
@@ -413,7 +459,7 @@ local function deliverOptions(id)
             local veh = GetVehiclePedIsIn(ped(), false)
             if customer and DoesEntityExist(customer) then
                 if veh ~= 0 then
-                    -- kerbside: the customer walks out to the car
+
                     FreezeEntityPosition(customer, false)
                     TaskGoToEntity(customer, veh, 6000, 1.5, 1.0, 0, 0)
                     local deadline = GetGameTimer() + 6000
@@ -426,10 +472,7 @@ local function deliverOptions(id)
                 anim = veh == 0 and { dict = 'mp_common', clip = 'givetake1_a' } or nil,
             })
             if done then
-                if customer and DoesEntityExist(customer) then
-                    RequestAnimDict('mp_common')
-                    TaskPlayAnim(customer, 'mp_common', 'givetake1_b', 8.0, 8.0, 1500, 0, 0, false, false, false)
-                end
+                if customer and DoesEntityExist(customer) then customerTakes(customer) end
                 act('deliver', id)
             else
                 notify(L('handover_cancel'), 'error')
@@ -443,14 +486,14 @@ local function spawnCustomer(id)
     local d = doors[id]
     if not d or d.ped then return end
     local o = jobOrder(id)
-    if o and o.away then return end -- nobody home
+    if o and o.away then return end
     local model = loadModel(Config.CustomerModels[math.random(#Config.CustomerModels)])
     d = doors[id]
     if not model or not d or not d.near or d.ped then return end
     local door = d.coords
     local heading = door.w or 0.0
     if heading == 0.0 then
-        -- no heading saved: face the courier
+
         local p = GetEntityCoords(ped())
         heading = GetHeadingFromVector_2d(p.x - door.x, p.y - door.y)
     end
@@ -466,7 +509,7 @@ local function addDoor(id, door)
     if doors[id] then return end
     local d = { coords = door }
     doors[id] = d
-    Bridge.addZoneTarget('pd_door_' .. id, vec3(door.x, door.y, door.z), 1.2, deliverOptions(id))
+    if not IsWhip then Bridge.addZoneTarget('pd_door_' .. id, vec3(door.x, door.y, door.z), 1.2, deliverOptions(id)) end
     d.point = Points.new({
         coords = vec3(door.x, door.y, door.z), distance = 45.0,
         onEnter = function()
@@ -481,18 +524,31 @@ local function addDoor(id, door)
     })
 end
 
--- Market orders: live list counts --------------------------------------------------------------------------
+RegisterNetEvent('pure-delivery:client:handing', function(id, fromCar)
+    local d = doors[id]
+    local customer = d and d.ped
+    if not customer or not DoesEntityExist(customer) then return end
+    local veh = GetVehiclePedIsIn(ped(), false)
+    if fromCar and veh ~= 0 then
+        FreezeEntityPosition(customer, false)
+        TaskGoToEntity(customer, veh, 6000, 1.5, 1.0, 0, 0)
+    else
+        TaskTurnPedToFaceEntity(customer, ped(), 1000)
+    end
+end)
+
+RegisterNetEvent('pure-delivery:client:handed', function(id, ok)
+    local d = doors[id]
+    local customer = d and d.ped
+    if ok and customer and DoesEntityExist(customer) then customerTakes(customer) end
+    sound(ok and 'paid' or 'fail')
+end)
 
 local function readCounts(m)
     local changed = false
     for _, l in ipairs(m.lines) do
-        local n = 0
-        if GetResourceState('ox_inventory') == 'started' then
-            local ok, c = pcall(function() return exports.ox_inventory:GetItemCount(l.name) end)
-            n = ok and tonumber(c) or 0
-        else
-            n = marketHave[l.name] or 0
-        end
+        local n = Bridge.itemCount(l.name)
+        if n == nil then return nil end
         if marketHave[l.name] ~= n then marketHave[l.name], changed = n, true end
     end
     return changed
@@ -505,7 +561,6 @@ local function listComplete(m)
     return true
 end
 
--- without ox_inventory the client can't read the inventory, so the server is asked (rate-limited) instead
 local function serverCounts(m)
     local r = RPC.await('marketCounts')
     if type(r) ~= 'table' then return false end
@@ -529,9 +584,8 @@ local function watchMarket()
             local j = job()
             if not isMarket(j) then break end
             tick = tick + 1
-            local changed
-            if GetResourceState('ox_inventory') == 'started' then changed = readCounts(j.market)
-            elseif tick % 3 == 1 then changed = serverCounts(j.market) end
+            local changed = readCounts(j.market)
+            if changed == nil and tick % 3 == 1 then changed = serverCounts(j.market) end
             if changed then refreshHud() end
             local pos = GetEntityCoords(ped())
             local atStore = j.visited or #(vec2(pos.x, pos.y) - vec2(j.market.coords.x, j.market.coords.y)) <= (Config.Market.visitRadius or 12.0)
@@ -547,14 +601,13 @@ local function watchMarket()
 end
 
 local function setMarketDoorBlip(j)
+    if IsWhip then return end
     local o = j.orders[1]
     if not o or not o.door or o.delivered then return clearExtraBlips() end
     if extraBlips[o.id] and DoesBlipExist(extraBlips[o.id]) then return end
     clearExtraBlips()
     extraBlips[o.id] = routeBlip(o.door, 0.75)
 end
-
--- State ----------------------------------------------------------------------------------------------------
 
 local function clearJob()
     clearMarker()
@@ -563,6 +616,8 @@ local function clearJob()
     awayLeft = nil
     scooterNet = nil
     nextOrderId = nil
+    clearSurgeBlips()
+    clearScooterBlip()
 end
 
 local function pickNext(j)
@@ -592,7 +647,6 @@ local function syncDoors(j)
     end
 end
 
--- the lent scooter: colours, fuel, on its wheels (only the client that owns the entity can set them)
 local function prepareScooter(netId)
     CreateThread(function()
         local tries = 0
@@ -629,14 +683,16 @@ local function applyState(newState)
     if not wasOnDuty then DutyBag.wear() end
     wasOnDuty = true
 
-    if state.netId and state.netId ~= scooterNet then
+    setSurgeBlips()
+    if not IsWhip and state.netId and state.netId ~= scooterNet then
         scooterNet = state.netId
         prepareScooter(state.netId)
+        watchScooter(state.netId)
     end
 
     local j = job()
     if not actPending then
-        if prevJob and not j then
+        if prevJob and not j and not (IsWhip and (prevJob.phase == 'deliver' or isMarket(prevJob))) then
             sound('fail')
         elseif j and prevJob and prevJob.id == j.id and isMarket(j) and j.phase == 'shop' and j.visited
             and not prevJob.visited and not listComplete(j.market) then
@@ -686,7 +742,11 @@ local ACT_SOUNDS = {
 
 function act(name, ...)
     actPending = name
-    local r = RPC.await(name, ...)
+    local r, why = RPC.await(name, ...)
+    if type(r) ~= 'table' then
+        if name ~= 'marketReady' and why ~= 'busy' then notify(type(why) == 'string' and why or L('no_answer'), 'error') end
+        r = nil
+    end
     if r and r.err then notify(r.err, 'error') end
     if r and r.state then applyState(r.state) end
     actPending = nil
@@ -699,8 +759,6 @@ function act(name, ...)
     end
     return r and r.ok
 end
-
--- Panel (NUI): the job center desk and the panel command ------------------------------------------------------
 
 local function orderCard(o, tags)
     return {
@@ -727,8 +785,8 @@ local function boardView()
         view.stats[2] = { label = L('ui_today'), value = ('$%d'):format(state.today or 0) }
         view.stats[3] = { label = L('ui_total'), value = ('$%d'):format(state.total or 0) }
         view.empty = L('ui_offduty_note', state.deposit or 0)
-        view.actions[1] = { id = 'clockOnOwn', label = L('ui_start_own') }
-        view.actions[2] = { id = 'clockOnScooter', label = L('ui_start_scooter'), main = true }
+        if state.allowOwn ~= false then view.actions[1] = { id = 'clockOnOwn', label = L('ui_start_own') } end
+        view.actions[#view.actions + 1] = { id = 'clockOnScooter', label = L('ui_start_scooter'), main = true }
         return view
     end
 
@@ -756,7 +814,7 @@ local function boardView()
         view.actions[1] = { id = 'decline', label = L('ui_decline') }
         view.actions[2] = { id = 'accept', label = L('ui_accept'), main = true }
     elseif j then
-        view.sectionLabel = L('ui_current', restLabel(j.rest))
+        view.sectionLabel = L('ui_current', restLabel(j))
         view.cards = {}
         for i, o in ipairs(j.orders) do
             local tags = {}
@@ -768,7 +826,7 @@ local function boardView()
         view.actions[1] = { id = 'abandon', label = L('ui_abandon'), danger = true }
         view.actions[2] = { id = 'clockOff', label = L('ui_stop') }
     elseif f then
-        view.sectionLabel = L('ui_offer', restLabel(f.rest))
+        view.sectionLabel = L('ui_offer', restLabel(f))
         view.cards = {}
         for i, o in ipairs(f.orders) do view.cards[i] = orderCard(o) end
         view.actions[1] = { id = 'decline', label = L('ui_decline') }
@@ -784,7 +842,6 @@ local function boardView()
     return view
 end
 
--- the panel's history page (fetched only when opened)
 local function historyView(h)
     local view = { eyebrow = L('ui_eyebrow'), title = L('ui_history'), stats = {}, actions = {}, closeLabel = L('ui_close'), history = {} }
     local hv = view.history
@@ -825,12 +882,12 @@ end
 
 local function closeBoard()
     boardOpen = false
-    SetNuiFocus(false, false)
+    Screen.take('board', false)
     SendNUIMessage({ action = 'closeBoard' })
 end
 
 local historyOpen = false
-local maybeTutorial -- forward
+local maybeTutorial
 local function renderBoard()
     if boardOpen and not historyOpen then
         local v = boardView()
@@ -842,13 +899,13 @@ local function renderBoard()
 end
 
 local function openBoard(context)
-    if boardOpen or Admin.isOpen() then return end
+    if boardOpen or Admin.isOpen() or not Bridge.inputFree() then return end
     local st = RPC.await('state')
-    if not st then return end
+    if type(st) ~= 'table' or st.ok == false or boardOpen then return end
     boardContext = context
     applyState(st)
     boardOpen = true
-    SetNuiFocus(true, true)
+    Screen.take('board', true)
     renderBoard()
 end
 
@@ -865,13 +922,67 @@ RegisterCommand(Config.Commands.panel, function()
     markCenter()
 end, false)
 
+RegisterNetEvent('pure-delivery:client:openBoard', function(context)
+    openBoard(context == 'center' and 'center' or 'duty')
+end)
+
+RegisterNetEvent('pure-delivery:client:waypoint', function(x, y)
+    if type(x) == 'number' and type(y) == 'number' then SetNewWaypoint(x + 0.0, y + 0.0) end
+end)
+
+local function lookRot(from, to)
+    local d = to - from
+    local pitch = math.deg(math.atan(d.z, math.sqrt(d.x * d.x + d.y * d.y)))
+    return vector3(pitch, 0.0, GetHeadingFromVector_2d(d.x, d.y))
+end
+
+local function rideOut(netId)
+    if not Config.Vehicle.intro or not netId then return end
+    local deadline = GetGameTimer() + 4000
+    while not NetworkDoesNetworkIdExist(netId) and GetGameTimer() < deadline do Wait(100) end
+    local veh = NetworkDoesNetworkIdExist(netId) and NetToVeh(netId) or 0
+    if veh == 0 or not DoesEntityExist(veh) then return end
+    local p = ped()
+    Screen.cover('intro', true)
+    Cinema.start()
+    local vpos = GetEntityCoords(veh)
+
+    if #(GetEntityCoords(p) - vpos) > 9.0 then
+        local start = GetEntityCoords(p)
+        local cam = GetOffsetFromEntityInWorldCoords(p, 1.4, 2.8, 0.5)
+        TaskGoStraightToCoord(p, vpos.x, vpos.y, vpos.z, 1.0, 8000, GetHeadingFromVector_2d(vpos.x - start.x, vpos.y - start.y), 0.5)
+        Cinema.still(cam, lookRot(cam, start + vector3(0.0, 0.0, 0.3)), 45.0)
+        Wait(1800)
+        DoScreenFadeOut(350)
+        while not IsScreenFadedOut() do Wait(0) end
+        local stand = GetOffsetFromEntityInWorldCoords(veh, -1.4, -2.4, 0.0)
+        local ok, gz = GetGroundZFor_3dCoord(stand.x, stand.y, stand.z + 2.0, false)
+        ClearPedTasksImmediately(p)
+        SetEntityCoords(p, stand.x, stand.y, ok and gz or stand.z, false, false, false, false)
+        SetEntityHeading(p, GetHeadingFromVector_2d(vpos.x - stand.x, vpos.y - stand.y))
+    end
+
+    local target = vpos + vector3(0.0, 0.0, 0.5)
+    local a = GetOffsetFromEntityInWorldCoords(veh, 3.2, 3.4, 1.1)
+    local b = GetOffsetFromEntityInWorldCoords(veh, 1.9, 2.3, 0.7)
+    Cinema.path({ pos = a, rot = lookRot(a, target), fov = 42.0 }, { pos = b, rot = lookRot(b, target), fov = 36.0 }, 5000)
+    if IsScreenFadedOut() then DoScreenFadeIn(400) end
+    TaskEnterVehicle(p, veh, 8000, -1, 1.0, 1, 0)
+    local untilAt = GetGameTimer() + 8000
+    while GetGameTimer() < untilAt and not IsPedInVehicle(p, veh, false) do Wait(100) end
+    Wait(500)
+    Cinema.stop()
+    Screen.cover('intro', false)
+    if IsScreenFadedOut() then DoScreenFadeIn(300) end
+end
+
 RegisterNUICallback('action', function(data, cb)
     cb(1)
     local id = data and data.action
     if id == 'close' then historyOpen = false closeBoard() return end
     if id == 'history' then
         local h = RPC.await('history')
-        if h then
+        if type(h) == 'table' and h.days then
             historyOpen = true
             SendNUIMessage({ action = 'board', view = historyView(h) })
         end
@@ -879,7 +990,14 @@ RegisterNUICallback('action', function(data, cb)
     end
     if id == 'back' then historyOpen = false renderBoard() return end
     if id == 'clockOnScooter' then
-        if act('clockOn', 'scooter') then closeBoard() maybeTutorial() return end
+        if act('clockOn', 'scooter') then
+            closeBoard()
+            CreateThread(function()
+                rideOut(state.netId)
+                maybeTutorial()
+            end)
+            return
+        end
     elseif id == 'clockOnOwn' then
         if act('clockOn', 'own') then closeBoard() maybeTutorial() return end
     elseif id == 'clockOff' then
@@ -898,11 +1016,10 @@ RegisterNUICallback('action', function(data, cb)
     renderBoard()
 end)
 
--- Offer keys (rebindable: Settings > Key Bindings > FiveM) -------------------------------------------------
-
 RegisterCommand('pure_delivery_accept', function()
     local f = offer()
     if not f or job() or GetGameTimer() > offerUntil + 1500 then return end
+    if not Bridge.inputFree() and not boardOpen then return end
     act('accept', f.id)
     renderBoard()
 end, false)
@@ -910,11 +1027,10 @@ end, false)
 RegisterCommand('pure_delivery_decline', function()
     local f = offer()
     if not f or job() then return end
+    if not Bridge.inputFree() and not boardOpen then return end
     act('decline', f.id)
     renderBoard()
 end, false)
-
--- Job center: the desk clerk and its blip ------------------------------------------------------------------
 
 local center = { ped = nil, point = nil, blip = nil, at = nil }
 
@@ -938,6 +1054,7 @@ local function spawnClerk(model, at)
 end
 
 local function buildCenter()
+    if IsWhip then return end
     local jc = Config.JobCenter
     local at = jc.ped
     if center.at and center.at == at and center.point then return end
@@ -979,8 +1096,6 @@ local function buildCenter()
         end,
     })
 end
-
--- Restaurant clerks (spawned only nearby) --------------------------------------------------------------------
 
 local function clerkOptions(restIdx)
     return {
@@ -1039,6 +1154,7 @@ local function addRestaurantPoint(i, rest)
 end
 
 local function buildRestaurants()
+    if IsWhip then return end
     for i, point in pairs(restPoints) do
         point.remove()
         removeClerk(i)
@@ -1088,8 +1204,6 @@ RegisterNetEvent('pure-delivery:client:locations', function(data)
     end
 end)
 
--- Server events --------------------------------------------------------------------------------------------
-
 RegisterNetEvent('pure-delivery:client:state', function(newState)
     applyState(newState)
     renderBoard()
@@ -1129,10 +1243,9 @@ RegisterNetEvent('pure-delivery:client:summary', function(d)
     SendNUIMessage({ action = 'summary', title = L('sum_title'), items = items, seconds = Config.Summary.seconds or 12 })
 end)
 
--- the first sign-on: a few cards that explain the job (once per player, KVP)
 maybeTutorial = function()
     if not Config.Tutorial or not Config.Tutorial.enabled or GetResourceKvpInt('tutorial_done') == 1 then return end
-    SetNuiFocus(true, true)
+    Screen.take('tutorial', true)
     SendNUIMessage({ action = 'tutorial', next = L('tut_next'), done = L('tut_done'), steps = {
         { title = L('tut_1_t'), body = L('tut_1_b', acceptKey(), declineKey()) },
         { title = L('tut_2_t'), body = L('tut_2_b') },
@@ -1144,7 +1257,7 @@ end
 RegisterNUICallback('tutorialDone', function(_, cb)
     cb(1)
     SetResourceKvpInt('tutorial_done', 1)
-    if not boardOpen and not Admin.isOpen() then SetNuiFocus(false, false) end
+    Screen.take('tutorial', false)
 end)
 
 RegisterNetEvent('pure-delivery:client:away', function(left)
@@ -1152,7 +1265,6 @@ RegisterNetEvent('pure-delivery:client:away', function(left)
     refreshHud()
 end)
 
--- an offer on screen runs out locally a moment after the server's own timeout should have arrived
 CreateThread(function()
     while true do
         Wait(1000)
@@ -1164,24 +1276,36 @@ CreateThread(function()
     end
 end)
 
--- Start and cleanup ----------------------------------------------------------------------------------------
+if IsWhip then
+    Whip.onConfigChanged('Locale', function()
+        refreshHud()
+        renderBoard()
+    end)
+else
+    local configDefaults = Settings.snapshot()
+    local function applySettings(map)
+        Settings.restore(configDefaults)
+        Settings.apply(map)
+    end
+    applySettings(GlobalState['pure-delivery:settings'])
 
--- Settings edited in game: config.lua's values are kept, then the admin's changes go on top (GlobalState, one key)
-local configDefaults = Settings.snapshot()
-local function applySettings(map)
-    Settings.restore(configDefaults)
-    Settings.apply(map)
+    AddStateBagChangeHandler('pure-delivery:settings', 'global', function(_, _, value)
+        applySettings(value)
+        center.at = nil
+        buildRestaurants()
+        buildCenter()
+        refreshHud()
+        renderBoard()
+    end)
 end
-applySettings(GlobalState['pure-delivery:settings'])
 
-AddStateBagChangeHandler('pure-delivery:settings', 'global', function(_, _, value)
-    applySettings(value)
-    center.at = nil -- blips follow the new settings
+local function refresh()
+    takeLocations(RPC.await('locations'))
     buildRestaurants()
     buildCenter()
-    refreshHud()
-    renderBoard()
-end)
+    local st = RPC.await('state')
+    if type(st) == 'table' and st.onDuty then applyState(st) end
+end
 
 CreateThread(function()
     Bridge.init()
@@ -1193,12 +1317,12 @@ CreateThread(function()
     TriggerEvent('chat:addSuggestion', '/' .. Config.Commands.panel, L('panel_help'))
     TriggerEvent('chat:addSuggestion', '/' .. Config.Commands.sounds, L('sounds_help'))
     Bridge.onLogout(function() if state.onDuty then ended() end end)
-    Bridge.onLogin(DutyBag.repair)
+    Bridge.onLogin(function()
+        DutyBag.repair()
+        if IsWhip then CreateThread(refresh) end
+    end)
     DutyBag.repair()
-
-    takeLocations(RPC.await('locations'))
-    buildRestaurants()
-    buildCenter()
+    refresh()
 end)
 
 AddEventHandler('onResourceStop', function(name)
@@ -1212,5 +1336,6 @@ AddEventHandler('onResourceStop', function(name)
     if center.blip and DoesBlipExist(center.blip) then RemoveBlip(center.blip) end
     for _, b in ipairs(restBlips) do if DoesBlipExist(b) then RemoveBlip(b) end end
     DutyBag.restore()
-    if boardOpen then SetNuiFocus(false, false) end
+    if Screen.has('intro') then Cinema.stop() end
+    if Screen.any() then SetNuiFocus(false, false) end
 end)

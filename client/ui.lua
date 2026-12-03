@@ -1,11 +1,79 @@
--- Built-in helpers so no library is needed: notices and the progress bar drawn by the page (UI), the [E] prompt used
--- when no target resource runs (Prompt), and proximity points that spawn peds only nearby (Points).
-
 UI = {}
 Prompt = {}
 Points = {}
+Screen = {}
+Sounds = {}
+Cinema = {}
 
--- UI --------------------------------------------------------------------------------------------------------
+local screens = {}
+
+function Screen.take(key, on)
+    screens[key] = on or nil
+    if on then SetNuiFocus(true, true) end
+    Bridge.screenOpen(on, key)
+    if not on and not next(screens) then SetNuiFocus(false, false) end
+end
+
+function Screen.any() return next(screens) ~= nil end
+
+function Screen.has(key) return screens[key] == true end
+
+function Screen.cover(key, on) screens[key] = on or nil end
+
+local SOUND_KVP = 'sounds_off'
+local soundsOff = GetResourceKvpInt(SOUND_KVP) == 1
+
+function Sounds.on() return not soundsOff end
+
+function Sounds.set(on)
+    soundsOff = not on
+    SetResourceKvpInt(SOUND_KVP, soundsOff and 1 or 0)
+end
+
+function Sounds.play(name)
+    local cfg = Config.Sounds
+    if not cfg or not cfg.enabled or soundsOff then return end
+    SendNUIMessage({ action = 'sound', name = name, volume = cfg.volume or 0.25 })
+end
+
+local cams = {}
+local blocking = false
+
+local function newCam(shot)
+    local cam = CreateCamWithParams('DEFAULT_SCRIPTED_CAMERA', shot.pos.x, shot.pos.y, shot.pos.z,
+        shot.rot.x, shot.rot.y, shot.rot.z, shot.fov, false, 2)
+    cams[#cams + 1] = cam
+    return cam
+end
+
+function Cinema.start()
+    blocking = true
+    CreateThread(function()
+        while blocking do
+            DisableAllControlActions(0)
+            Wait(0)
+        end
+    end)
+end
+
+function Cinema.still(pos, rot, fov)
+    SetCamActive(newCam({ pos = pos, rot = rot, fov = fov }), true)
+    RenderScriptCams(true, true, 600, true, true)
+end
+
+function Cinema.path(from, to, durationMs)
+    local a, b = newCam(from), newCam(to)
+    SetCamActive(a, true)
+    RenderScriptCams(true, false, 0, true, true)
+    SetCamActiveWithInterp(b, a, durationMs, 1, 1)
+end
+
+function Cinema.stop()
+    blocking = false
+    RenderScriptCams(false, true, 900, true, true)
+    for _, cam in ipairs(cams) do DestroyCam(cam, false) end
+    cams = {}
+end
 
 function UI.toast(text, ntype)
     SendNUIMessage({ action = 'toast', text = text, kind = ntype or 'inform', title = L('title') })
@@ -13,7 +81,6 @@ end
 
 local progressActive = false
 
--- a bar at the bottom, the animation on the ped, movement off; X (or Backspace) cancels. true when it finished.
 function UI.progress(opts)
     if progressActive then return false end
     progressActive = true
@@ -29,13 +96,13 @@ function UI.progress(opts)
     local ends = GetGameTimer() + opts.duration
     local cancelled = false
     while GetGameTimer() < ends do
-        DisableControlAction(0, 30, true)  -- move
+        DisableControlAction(0, 30, true)
         DisableControlAction(0, 31, true)
-        DisableControlAction(0, 21, true)  -- sprint
-        DisableControlAction(0, 22, true)  -- jump
-        DisableControlAction(0, 24, true)  -- attack
+        DisableControlAction(0, 21, true)
+        DisableControlAction(0, 22, true)
+        DisableControlAction(0, 24, true)
         DisableControlAction(0, 25, true)
-        DisableControlAction(0, 75, true)  -- leave vehicle
+        DisableControlAction(0, 75, true)
         if IsControlJustPressed(0, 73) or IsControlJustPressed(0, 177) or IsEntityDead(ped) then
             cancelled = true
             break
@@ -47,8 +114,6 @@ function UI.progress(opts)
     progressActive = false
     return not cancelled
 end
-
--- Prompt ----------------------------------------------------------------------------------------------------
 
 local prompts = {}
 local promptThread = false
@@ -114,8 +179,6 @@ RegisterCommand('pure_delivery_interact', function()
     CreateThread(o.onSelect)
 end, false)
 
--- Points ----------------------------------------------------------------------------------------------------
-
 local points, pointSeq, pointThread = {}, 0, false
 
 local function startPoints()
@@ -139,7 +202,6 @@ local function startPoints()
     end)
 end
 
--- { coords = vec3, distance, onEnter, onExit } -> handle with :remove()
 function Points.new(p)
     pointSeq = pointSeq + 1
     local id = pointSeq

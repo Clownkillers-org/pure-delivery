@@ -1,13 +1,41 @@
--- Live locations (server). config.lua holds the defaults; admins move, add and remove the job center spots,
--- restaurants and customer doors in game (/deliveryadmin). The result is saved (Storage) and sent to every client at
--- once, no restart needed. Restaurant indices never shift while the server runs: a removed restaurant is only flagged,
--- so orders already running keep pointing at the right place. Orders copy their door, so deleting a door is safe.
-
 Locations = { ready = false }
-Doors = {}            -- array of { id, label, coords (vec4), custom }
+Doors = {}
 
 local function plain(v) return v and { x = v.x, y = v.y, z = v.z, w = v.w or 0.0 } or nil end
-local function v4(t) return vec4(t.x + 0.0, t.y + 0.0, t.z + 0.0, (t.w or 0) + 0.0) end
+local function v4(t)
+    if type(t) ~= 'table' and type(t) ~= 'vector4' and type(t) ~= 'vector3' then return nil end
+    local x, y, z, w = tonumber(t.x), tonumber(t.y), tonumber(t.z), type(t) ~= 'vector3' and tonumber(t.w) or 0
+    if not x or not y or not z then return nil end
+    return vec4(x + 0.0, y + 0.0, z + 0.0, w + 0.0)
+end
+
+local function cleanLabel(s)
+    if type(s) ~= 'string' then return nil end
+    s = s:gsub('[%c<>]', ''):sub(1, 48)
+    if s:gsub('%s', '') == '' then return nil end
+    return s
+end
+
+local function cleanMenu(list)
+    local menu = {}
+    for _, item in ipairs(type(list) == 'table' and list or {}) do
+        if type(item) == 'string' then
+            item = item:gsub('[%c<>]', ''):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 32)
+            if item ~= '' and #menu < 20 then menu[#menu + 1] = item end
+        end
+    end
+    return #menu > 0 and menu or nil
+end
+
+local function cleanJob(s)
+    local job = type(s) == 'string' and s:gsub('[^%w_%-]', ''):sub(1, 32) or ''
+    return job ~= '' and job or nil
+end
+
+local function cleanPay(m)
+    m = tonumber(m)
+    return m and math.max(0.1, math.min(5.0, math.floor(m * 100 + 0.5) / 100)) or nil
+end
 
 local function defaultDoors()
     local list = {}
@@ -33,48 +61,50 @@ local function snapshot()
     return { restaurants = rests, doors = doors, jobCenter = { ped = plain(jc.ped), scooter = plain(jc.scooter) } }
 end
 
-local defaults = snapshot()  -- config.lua as loaded, before Doors exists (its doors list is empty here)
+local defaults = snapshot()
 local defaultIds = {}
 for _, r in ipairs(Config.Restaurants) do defaultIds[r.id] = true end
 
 local function apply(data)
     if type(data.jobCenter) == 'table' then
-        if type(data.jobCenter.ped) == 'table' then Config.JobCenter.ped = v4(data.jobCenter.ped) end
-        if type(data.jobCenter.scooter) == 'table' then Config.JobCenter.scooter = v4(data.jobCenter.scooter) end
+        Config.JobCenter.ped = v4(data.jobCenter.ped) or Config.JobCenter.ped
+        Config.JobCenter.scooter = v4(data.jobCenter.scooter) or Config.JobCenter.scooter
     end
     if type(data.restaurants) == 'table' then
         local byId = {}
         for _, r in ipairs(Config.Restaurants) do byId[r.id] = r end
         for _, r in ipairs(data.restaurants) do
-            local cur = byId[r.id]
+            local front = type(r) == 'table' and v4(r.front)
+            local cur = front and byId[r.id]
+            if front and not cur and type(r.id) == 'string' and #r.id <= 40 then
+                cur = { id = r.id, label = r.id, custom = true }
+                byId[r.id] = cur
+                Config.Restaurants[#Config.Restaurants + 1] = cur
+            end
             if cur then
-                cur.label = r.label or cur.label
-                if r.front then cur.front = v4(r.front) end
-                cur.removed = r.removed or nil
-                if r.payMult ~= nil then cur.payMult = tonumber(r.payMult) end
-                if type(r.menu) == 'table' then cur.menu = r.menu end
-                cur.blip = r.blip
-                cur.job = r.job
-            elseif r.front then
-                Config.Restaurants[#Config.Restaurants + 1] = {
-                    id = r.id, label = r.label or r.id, front = v4(r.front), removed = r.removed or nil, custom = true,
-                    payMult = tonumber(r.payMult), menu = type(r.menu) == 'table' and r.menu or nil, blip = r.blip, job = r.job,
-                }
+                cur.label = cleanLabel(r.label) or cur.label
+                cur.front = front
+                cur.removed = r.removed == true or nil
+                cur.deleted = nil
+                if r.payMult ~= nil then cur.payMult = cleanPay(r.payMult) end
+                if type(r.menu) == 'table' then cur.menu = cleanMenu(r.menu) end
+                if type(r.blip) == 'boolean' then cur.blip = r.blip else cur.blip = nil end
+                cur.job = cleanJob(r.job)
             end
         end
     end
-    if type(data.doors) == 'table' and #data.doors > 0 then
+    if type(data.doors) == 'table' then
         local list = {}
         for _, d in ipairs(data.doors) do
-            if type(d.coords) == 'table' then
-                list[#list + 1] = { id = tostring(d.id), label = d.label, coords = v4(d.coords), custom = d.custom or nil }
+            local at = type(d) == 'table' and v4(d.coords)
+            if at and #list < 2000 then
+                list[#list + 1] = { id = tostring(d.id):sub(1, 40), label = cleanLabel(d.label), coords = at, custom = d.custom == true or nil }
             end
         end
         if #list > 0 then Doors = list end
     end
 end
 
--- what every client gets (doors only go to admins, see adminData)
 function Locations.public()
     local rests = {}
     for i, r in ipairs(Config.Restaurants) do
@@ -85,13 +115,13 @@ end
 
 function Locations.broadcast()
     TriggerClientEvent('pure-delivery:client:locations', -1, Locations.public())
+    World.rebuildSoon()
 end
 
 local function save() Storage.saveLocations(snapshot()) end
 
 Locations.snapshot = snapshot
 
--- places from an import code: applied like saved data, then saved and sent to everyone
 function Locations.import(data)
     if type(data) ~= 'table' then return end
     apply(data)
@@ -99,25 +129,19 @@ function Locations.import(data)
     Locations.broadcast()
 end
 
-CreateThread(function()
-    while not Storage.ready do Wait(50) end
+function Locations.load()
     Doors = defaultDoors()
     local data = Storage.loadLocations()
     if type(data) == 'table' then apply(data) end
     Locations.ready = true
-    Locations.broadcast()
+    TriggerClientEvent('pure-delivery:client:locations', -1, Locations.public())
     print(('[pure-delivery] %d restaurants, %d customer doors'):format(#Config.Restaurants, #Doors))
-end)
+end
 
-RPC.register('locations', function()
-    local tries = 0
-    while not Locations.ready and tries < 100 do Wait(100) tries = tries + 1 end
-    return Locations.public()
-end)
+RPC.register('locations', { rateLimit = 2000, burst = 2, whileDead = true }, function() return Locations.public() end)
 
--- Admin editing ----------------------------------------------------------------------------------------------
+local STAND = IsWhip and 1.0 or 0.0
 
--- the admin's own position, read on the server (feet: the ped's origin is about 1 m above the ground)
 local function here(src, lift)
     local ped = GetPlayerPed(src)
     if ped == 0 then return nil end
@@ -139,17 +163,10 @@ local function activeCount()
     return n
 end
 
-local function cleanLabel(s)
-    if type(s) ~= 'string' then return nil end
-    s = s:gsub('[%c<>]', ''):sub(1, 48)
-    if s:gsub('%s', '') == '' then return nil end
-    return s
-end
-
 local actions = {}
 
 actions.setCenterPed = function(src)
-    Config.JobCenter.ped = here(src)
+    Config.JobCenter.ped = here(src, STAND)
     return L('adm_center_moved')
 end
 
@@ -161,7 +178,7 @@ end
 actions.setFront = function(src, args)
     local r = restaurant(args.idx)
     if not r or r.deleted then return nil end
-    r.front = here(src)
+    r.front = here(src, STAND)
     Routes.forget('r:' .. r.id .. '>')
     return L('adm_front', r.label)
 end
@@ -187,7 +204,6 @@ actions.toggleRestaurant = function(_, args)
     return L('adm_rest_removed', r.label)
 end
 
--- only restaurants added in game; it stays as a tombstone until restart so indices never shift
 actions.deleteRestaurant = function(_, args)
     local r = restaurant(args.idx)
     if not r or r.deleted then return nil end
@@ -201,37 +217,32 @@ actions.addRestaurant = function(src, args)
     local label = cleanLabel(args.label)
     if not label then return nil, L('adm_need_label') end
     Config.Restaurants[#Config.Restaurants + 1] = {
-        id = ('c%d%03d'):format(os.time(), math.random(0, 999)), label = label, front = here(src), custom = true,
+        id = ('c%d%03d'):format(os.time(), math.random(0, 999)), label = label, front = here(src, STAND), custom = true,
     }
     return L('adm_rest_added', label)
 end
 
--- per-restaurant settings: pay multiplier, menu (comma list), its own blip (default / on / off)
 actions.setRestaurantPay = function(_, args)
     local r = restaurant(args.idx)
-    local m = tonumber(args.value)
+    local m = cleanPay(args.value)
     if not r or r.deleted or not m then return nil end
-    r.payMult = math.max(0.1, math.min(5.0, math.floor(m * 100 + 0.5) / 100))
+    r.payMult = m
     return L('adm_rest_pay', r.label, r.payMult)
 end
 
 actions.setRestaurantMenu = function(_, args)
     local r = restaurant(args.idx)
     if not r or r.deleted or type(args.value) ~= 'string' then return nil end
-    local menu = {}
-    for item in args.value:gmatch('[^,]+') do
-        item = item:gsub('[%c<>]', ''):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 32)
-        if item ~= '' and #menu < 20 then menu[#menu + 1] = item end
-    end
-    r.menu = #menu > 0 and menu or nil
-    return L('adm_rest_menu', r.label, #menu)
+    local items = {}
+    for item in args.value:gmatch('[^,]+') do items[#items + 1] = item end
+    r.menu = cleanMenu(items)
+    return L('adm_rest_menu', r.label, r.menu and #r.menu or 0)
 end
 
 actions.setRestaurantJob = function(_, args)
     local r = restaurant(args.idx)
     if not r or r.deleted or type(args.value) ~= 'string' then return nil end
-    local job = args.value:gsub('[^%w_%-]', ''):sub(1, 32)
-    r.job = job ~= '' and job or nil
+    r.job = cleanJob(args.value)
     return L('adm_rest_job', r.label, r.job or '-')
 end
 
@@ -285,7 +296,6 @@ actions.reset = function()
     return L('adm_reset_done')
 end
 
--- the editor's data: everything, doors included (admins only)
 function Locations.adminData()
     local rests = {}
     for i, r in ipairs(Config.Restaurants) do
@@ -299,20 +309,21 @@ function Locations.adminData()
     return { restaurants = rests, doors = doors, jobCenter = { ped = Config.JobCenter.ped, scooter = Config.JobCenter.scooter } }
 end
 
-RPC.register('adminData', function(src)
+RPC.register('adminData', { rateLimit = 500, burst = 3 }, function(src)
     if not Bridge.isAdmin(src) then return nil end
     return Locations.adminData()
 end)
 
-RPC.register('admin', function(src, action, args)
+RPC.register('admin', { rateLimit = 150, burst = 6, params = { { 'action', 'key', 40 }, { 'args', 'any' } } }, function(src, action, args)
     if not Bridge.isAdmin(src) then return { ok = false, err = L('adm_denied') } end
-    local fn = type(action) == 'string' and actions[action]
+    local fn = actions[action]
     if not fn or not Locations.ready then return { ok = false } end
     local msg, err = fn(src, type(args) == 'table' and args or {})
     if not msg then return { ok = false, err = err } end
     if action ~= 'reset' then save() end
     Locations.broadcast()
-    print(('[pure-delivery] %s (%s) location edit: %s'):format(GetPlayerName(src) or '?', src, action))
-    Discord.log('admin', ('%s edited places: %s'):format(GetPlayerName(src) or src, action))
+    print(('[pure-delivery] %s (%s) location edit: %s'):format(Bridge.charName(src), src, action))
+    Bridge.log(src, 'delivery_place_edit', action)
+    Discord.log('admin', ('%s edited places: %s'):format(Bridge.charName(src), action))
     return { ok = true, msg = msg, data = Locations.adminData() }
 end)

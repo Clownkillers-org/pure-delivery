@@ -1,16 +1,3 @@
--- Framework bridge, client side: login events, notices, the progress bar, interaction targets and fuel. Adapt this
--- file for a custom framework, target or fuel resource.
---
---   Bridge.framework / Bridge.target / Bridge.fuel   what was found
---   Bridge.onLogout(fn)                         fn() when the character unloads
---   Bridge.identifier()                         the character's id (for the duty bag's saved look)
---   Bridge.notify(text, type)                   'inform' | 'success' | 'error'
---   Bridge.progress(opts)                       { duration, label, anim = { dict, clip } } -> true when finished
---   Bridge.addEntityTarget(entity, options) / Bridge.removeEntityTarget(entity)
---   Bridge.addZoneTarget(name, coords, radius, options) / Bridge.removeZoneTarget(name)
---      options = { { name, label, icon, distance, canInteract = fn, onSelect = fn }, ... }
---   Bridge.setFuel(vehicle, amount)
-
 Bridge = { framework = 'standalone', target = 'prompt', fuel = 'native' }
 
 local core
@@ -39,7 +26,7 @@ local function detect(setting, list, fallback)
 end
 
 function Bridge.init()
-    Bridge.framework = detect(Config.Framework, {
+    Bridge.framework = detect(Config.Framework ~= 'whip' and Config.Framework or 'auto', {
         { 'qbx_core', 'qbx' }, { 'qb-core', 'qb' }, { 'es_extended', 'esx' }, { 'ox_core', 'ox' },
     }, 'standalone')
     Bridge.target = detect(Config.Target, {
@@ -85,7 +72,15 @@ function Bridge.identifier()
     return 'local'
 end
 
--- the player's job name (player-run restaurants), nil without jobs
+function Bridge.screenOpen() end
+
+function Bridge.inputFree() return true end
+
+function Bridge.itemCount(name)
+    if GetResourceState('ox_inventory') ~= 'started' then return nil end
+    return tonumber(call(function() return exports.ox_inventory:GetItemCount(name) end)) or 0
+end
+
 function Bridge.jobName()
     local f = Bridge.framework
     local pd
@@ -95,12 +90,6 @@ function Bridge.jobName()
     return type(pd) == 'table' and pd.job and pd.job.name or nil
 end
 
--- a phone notification for a new offer, per each phone's documentation:
---   npwd:      createNotification (projecterror.dev/docs/npwd/api/notification-api)
---   lb-phone:  SendNotification (docs.lbscripts.com/phone/exports/client-exports)
---   gksphone:  Notification, v2 (docs.gkshop.org/gksphone-v2/exports-and-events/client-exports)
---   cylex:     PhoneNotification (cylexdev.gitbook.io/docs/scripts/cylex-phone/exports-and-events/client-exports/notification)
--- pure-phone and qs-smartphone are sent from the server (server/integrations.lua).
 local PHONES = {
     ['npwd'] = function(title, body)
         exports.npwd:createNotification({ notisId = 'pure-delivery:offer', appId = 'MESSAGES', content = body, secondaryTitle = title, keepOpen = false, duration = 5000, path = '/' })
@@ -130,8 +119,6 @@ function Bridge.phoneNotify(title, body)
     end
 end
 
--- Notices --------------------------------------------------------------------------------------------------
-
 function Bridge.notify(text, ntype)
     ntype = ntype or 'inform'
     local mode = Config.Notify or 'nui'
@@ -154,8 +141,6 @@ function Bridge.notify(text, ntype)
     UI.toast(text, ntype)
 end
 
--- Progress bar ---------------------------------------------------------------------------------------------
-
 function Bridge.progress(opts)
     if Config.Progress == 'ox_lib' and started('ox_lib') then
         local ok, done = pcall(function()
@@ -169,8 +154,6 @@ function Bridge.progress(opts)
     end
     return UI.progress(opts)
 end
-
--- Targets --------------------------------------------------------------------------------------------------
 
 local function qbOptions(options)
     local list, dist = {}, 2.0
@@ -233,8 +216,6 @@ function Bridge.removeZoneTarget(name)
         Prompt.remove('zone:' .. name)
     end
 end
-
--- Fuel -----------------------------------------------------------------------------------------------------
 
 function Bridge.setFuel(veh, amount)
     local f = Bridge.fuel

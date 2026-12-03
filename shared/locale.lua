@@ -1,5 +1,3 @@
--- L('key', ...) returns the string in Config.Locale (string.format arguments), English when a key is missing there.
-
 Locales = Locales or {}
 
 function L(key, ...)

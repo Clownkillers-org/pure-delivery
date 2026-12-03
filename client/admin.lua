@@ -1,8 +1,3 @@
--- Location editor (admin, Config.Commands.admin). The server checks the permission and reads the admin's position
--- itself (server/locations.lua); this file shows the page, draws the point markers and forwards the clicks. While
--- the editor is open the keyboard still walks the ped (the mouse stays on the page), so you can walk to the next
--- spot with it open; typing in a name field hands the keyboard to the page.
-
 Admin = {}
 
 local SHOW_RANGE = 300.0
@@ -17,7 +12,6 @@ function Admin.isOpen() return open end
 Admin.harvesting = false
 Admin.flagged = {}
 
--- the settings schema for the page, labels in the player's language (locale keys set_<key> / setd_<key> win)
 local function tr(key, fallback)
     local s = L(key)
     return s ~= key and s or fallback
@@ -67,7 +61,6 @@ local function street(c)
     return name
 end
 
--- every editable point: { cat, key, label, coords (feet), removed }
 local function points()
     local list = {}
     if not data then return list end
@@ -87,7 +80,6 @@ local function points()
     return list
 end
 
--- the page's view: categories with their rows, distances fresh
 local function view()
     local center = {
         { key = 'center', label = L('adm_center_ped'), desc = L('adm_center_ped_desc'), dist = dist(data.jobCenter.ped), coords = plain(data.jobCenter.ped) },
@@ -119,6 +111,7 @@ local function view()
         sub = L('adm_sub', active, #data.doors),
         hint = L('adm_hint'),
         markers = pinned,
+        settingsHere = not IsWhip,
         cats = {
             { id = 'center', label = L('adm_cat_center'), rows = center },
             { id = 'restaurants', label = L('adm_cat_restaurants'), rows = rests },
@@ -150,7 +143,6 @@ local function render()
     if open and data then SendNUIMessage({ action = 'admin', view = view() }) end
 end
 
--- GTA's on-screen font lacks some letters: the 3D labels are drawn in plain ASCII
 local ASCII = { ['ğ'] = 'g', ['Ğ'] = 'G', ['ş'] = 's', ['Ş'] = 'S', ['ı'] = 'i', ['İ'] = 'I', ['ç'] = 'c', ['Ç'] = 'C', ['ö'] = 'o', ['Ö'] = 'O', ['ü'] = 'u', ['Ü'] = 'U' }
 local function plainText(text)
     return (text:gsub('[\195\196\197][\128-\191]', function(ch) return ASCII[ch] or ch end))
@@ -212,7 +204,7 @@ local function startWalking()
                 if not IsNuiFocusKeepingInput() then SetNuiFocusKeepInput(true) end
                 for i = 1, #BLOCKED do DisableControlAction(0, BLOCKED[i], true) end
             end
-            -- distances follow the admin as they walk
+
             if GetGameTimer() - lastRender > 1500 then
                 lastRender = GetGameTimer()
                 render()
@@ -227,7 +219,7 @@ local function close()
     if not open then return end
     open, typing = false, false
     SetNuiFocusKeepInput(false)
-    SetNuiFocus(false, false)
+    Screen.take('admin', false)
     SendNUIMessage({ action = 'admin', view = nil })
 end
 
@@ -252,8 +244,6 @@ local function nearest()
     return best
 end
 
--- Door harvest: the editor closes, the admin walks a street and presses the harvest key at each front door; every
--- press saves a door where they stand (facing out). The same key held for a second, or /deliveryadmin, stops it.
 local harvestCount = 0
 function Admin.startHarvest()
     if Admin.harvesting then return end
@@ -291,8 +281,6 @@ RegisterCommand('-pure_delivery_harvest', function()
 end, false)
 RegisterKeyMapping('+pure_delivery_harvest', L('hv_key'), 'keyboard', 'G')
 
--- Nearby check: a ped-sized capsule at every point within 150 m (collision only exists near the player); points
--- whose capsule hits the world are flagged red on the markers and named in a notice.
 function Admin.checkNearby()
     Admin.flagged = {}
     local p = pos()
@@ -325,8 +313,6 @@ function Admin.checkNearby()
     return bad
 end
 
--- road distances with the game's own path finder: every pickup point to every door (missing ones, or all when
--- `loud`). Path nodes for the whole map are loaded only while this runs.
 local measuring = false
 function Admin.measureRoutes(loud)
     if measuring then return end
@@ -358,13 +344,12 @@ RegisterNetEvent('pure-delivery:client:adminMenu', function(d)
     data = d
     if open then return render() end
     open = true
-    SetNuiFocus(true, true)
+    Screen.take('admin', true)
     render()
     startDrawing()
     startWalking()
 end)
 
--- every click of the editor page lands here; the reply goes back to the page
 RegisterNUICallback('admin', function(req, cb)
     CreateThread(function()
         local op = type(req) == 'table' and req.op or nil
@@ -400,8 +385,11 @@ RegisterNUICallback('admin', function(req, cb)
             print(('[pure-delivery] %s'):format(text))
             Bridge.notify(L('adm_pos_copied'))
             return cb({ ok = true, text = text })
+        elseif IsWhip and (op == 'settings' or op == 'settingsSet' or op == 'settingsReset') then
+            Bridge.notify(L('set_on_whip'))
+            return cb({ ok = false })
         elseif op == 'settings' then
-            -- loaded only when the Settings tab opens
+
             return cb({ ok = true, schema = Admin.schemaView(), data = RPC.await('settingsData') })
         elseif op == 'settingsSet' or op == 'settingsReset' then
             local r = op == 'settingsSet' and RPC.await('settingsSet', req.key, req.value) or RPC.await('settingsReset', req.key)
@@ -440,7 +428,7 @@ RegisterNUICallback('admin', function(req, cb)
                 Bridge.notify(r.msg, 'success')
                 if r.data then data = r.data end
                 render()
-                -- a new or moved place: measure its routes now (only the missing ones)
+
                 local a = req.action
                 if a == 'addDoor' or a == 'moveDoor' or a == 'addRestaurant' or a == 'setFront' then
                     CreateThread(function() Admin.measureRoutes(false) end)
@@ -457,6 +445,6 @@ end)
 AddEventHandler('onResourceStop', function(name)
     if name == GetCurrentResourceName() and open then
         SetNuiFocusKeepInput(false)
-        SetNuiFocus(false, false)
+        Screen.take('admin', false)
     end
 end)

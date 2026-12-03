@@ -1,13 +1,3 @@
--- Settings schema: every option the admin panel shows. config.lua holds the defaults; admins change them in game
--- (/deliveryadmin > Settings) and only the changes are saved. `basic = true` rows show in Basic mode; everything shows
--- in Advanced. A `preset` row sets several values at once (Basic mode's shortcuts); it reads "Custom" once any of its
--- values differs from every preset.
---
--- Row fields: key (dot path into Config, numbers index arrays), cat, type ('bool' | 'number' | 'choice' | 'text' |
--- 'preset'), label, desc, min / max / step (numbers), choices ({ value, label }), basic, server (never sent to
--- clients), restart (takes effect after a resource restart), fmt ('money' | 'percent' | 'seconds' | 'metres').
--- Labels may be translated with locale keys 'set_<key>' and 'setd_<key>'.
-
 Settings = {}
 
 Settings.categories = {
@@ -29,7 +19,7 @@ Settings.categories = {
 local yes = { { value = true, label = 'On' }, { value = false, label = 'Off' } }
 
 Settings.schema = {
-    -- General
+
     { key = 'Locale', cat = 'general', type = 'choice', basic = true, label = 'Language',
       choices = { { value = 'en', label = 'English' }, { value = 'tr', label = 'Türkçe' } } },
     { key = 'Sounds.enabled', cat = 'general', type = 'bool', basic = true, label = 'Sound effects', desc = 'Players can still mute them for themselves.' },
@@ -43,13 +33,11 @@ Settings.schema = {
     { key = 'JobCenter.blip.enabled', cat = 'general', type = 'bool', label = 'Courier Hub blip' },
     { key = 'Debug', cat = 'general', type = 'bool', label = 'Debug lines', desc = 'Console lines for every offer and delivery.' },
 
-    -- Job and access
     { key = 'Job.name', cat = 'job', type = 'text', basic = true, label = 'Required job', desc = 'Empty: anyone can work. Otherwise the job name, e.g. delivery (QBCore, Qbox, ESX).' },
     { key = 'Job.requireOnDuty', cat = 'job', type = 'bool', label = 'Must be on duty', desc = 'QBCore / Qbox only.' },
     { key = 'JobCenter.radius', cat = 'job', type = 'number', min = 2, max = 30, step = 1, fmt = 'metres', label = 'Sign-on distance' },
     { key = 'Offers.pauseAfterMissed', cat = 'job', type = 'number', min = 0, max = 10, step = 1, label = 'Pause after missed offers', desc = '0 = never pause.' },
 
-    -- Pay
     { key = 'preset.pay', cat = 'pay', type = 'preset', basic = true, label = 'Pay level', presets = {
         { label = 'Low', values = { ['Pay.base'] = 12, ['Pay.perKm'] = 8, ['Pay.min'] = 20, ['Pay.max'] = 110 } },
         { label = 'Normal', values = { ['Pay.base'] = 20, ['Pay.perKm'] = 12, ['Pay.min'] = 35, ['Pay.max'] = 180 } },
@@ -74,7 +62,6 @@ Settings.schema = {
     { key = 'Deposit.refundMinHealth', cat = 'pay', type = 'number', min = 0, max = 1000, step = 50, label = 'Scooter health for refund', desc = 'Average of body and engine, 0-1000.' },
     { key = 'Deposit.returnRadius', cat = 'pay', type = 'number', min = 5, max = 200, step = 5, fmt = 'metres', label = 'Return distance', desc = 'From the hub or a restaurant.' },
 
-    -- Rush hours and surge zones
     { key = 'Rush.enabled', cat = 'bonuses', type = 'bool', basic = true, label = 'Rush hours', desc = 'Lunch and dinner pay more; bad weather adds a bonus.' },
     { key = 'Rush.clock', cat = 'bonuses', type = 'choice', label = 'Clock',
       choices = { { value = 'auto', label = 'Game' }, { value = 'real', label = 'Real' } }, desc = 'Game: the weather script\'s clock, else real time.' },
@@ -90,7 +77,6 @@ Settings.schema = {
     { key = 'Surge.bonus', cat = 'bonuses', type = 'number', min = 0, max = 2, step = 0.05, fmt = 'percent', label = 'Surge bonus' },
     { key = 'Surge.rotateMin', cat = 'bonuses', type = 'number', min = 5, max = 240, step = 5, label = 'New zones every (min)' },
 
-    -- Customers and quality
     { key = 'Food.enabled', cat = 'quality', type = 'bool', basic = true, label = 'Food goes cold', desc = 'Cold food loses part of the tip.' },
     { key = 'Food.warmS', cat = 'quality', type = 'number', min = 60, max = 3600, step = 30, fmt = 'seconds', label = 'Stays warm for' },
     { key = 'Food.coldTipLoss', cat = 'quality', type = 'number', min = 0, max = 1, step = 0.05, fmt = 'percent', label = 'Tip lost when cold' },
@@ -111,7 +97,6 @@ Settings.schema = {
     { key = 'Ratings.premiumAt', cat = 'quality', type = 'number', min = 3, max = 5, step = 0.1, label = 'Top courier from (stars)' },
     { key = 'Ratings.premiumBonus', cat = 'quality', type = 'number', min = 0, max = 1, step = 0.05, fmt = 'percent', label = 'Top courier bonus' },
 
-    -- Offers
     { key = 'preset.offers', cat = 'offers', type = 'preset', basic = true, label = 'How often offers come', presets = {
         { label = 'Relaxed', values = { ['Offers.intervalS.1'] = 45, ['Offers.intervalS.2'] = 90 } },
         { label = 'Normal', values = { ['Offers.intervalS.1'] = 20, ['Offers.intervalS.2'] = 50 } },
@@ -129,7 +114,6 @@ Settings.schema = {
     { key = 'Batch.bonus', cat = 'offers', type = 'number', min = 0, max = 1, step = 0.01, fmt = 'percent', label = 'Batch bonus per order' },
     { key = 'Batch.extraTimeoutS', cat = 'offers', type = 'number', min = 0, max = 1800, step = 30, fmt = 'seconds', label = 'Extra time per batched order' },
 
-    -- Orders
     { key = 'OrderTimeoutS', cat = 'orders', type = 'number', min = 120, max = 3600, step = 30, fmt = 'seconds', basic = true, label = 'Time to deliver' },
     { key = 'DoorRouteM.1', cat = 'orders', type = 'number', min = 100, max = 10000, step = 50, fmt = 'metres', label = 'Route length (from)' },
     { key = 'DoorRouteM.2', cat = 'orders', type = 'number', min = 100, max = 20000, step = 50, fmt = 'metres', label = 'Route length (up to)' },
@@ -144,7 +128,6 @@ Settings.schema = {
     { key = 'Abandon.radius', cat = 'orders', type = 'number', min = 30, max = 2000, step = 10, fmt = 'metres', label = 'Leave-the-scooter distance' },
     { key = 'Abandon.seconds', cat = 'orders', type = 'number', min = 30, max = 3600, step = 30, fmt = 'seconds', label = 'Leave-the-scooter time' },
 
-    -- Levels, history, tutorial, summary
     { key = 'Levels.enabled', cat = 'progress', type = 'bool', basic = true, label = 'Courier levels', desc = 'XP per delivery; levels add pay and unlock batched and market orders.' },
     { key = 'Levels.xpPerDelivery', cat = 'progress', type = 'number', min = 0, max = 500, step = 1, label = 'XP per delivery' },
     { key = 'Levels.xpPerStar', cat = 'progress', type = 'number', min = 0, max = 100, step = 1, label = 'XP per star' },
@@ -180,7 +163,6 @@ Settings.schema = {
     { key = 'Levels.levels.4.market', cat = 'progress', type = 'bool', label = 'Level 4: market orders' },
     { key = 'Levels.levels.4.vehicle', cat = 'progress', type = 'text', label = 'Level 4: vehicle', desc = 'Spawn name; empty = the normal scooter.' },
 
-    -- Market orders
     { key = 'Market.enabled', cat = 'market', type = 'bool', basic = true, label = 'Market orders', desc = 'Shopping-list orders, refunded at the door. Needs an inventory.' },
     { key = 'Market.chance', cat = 'market', type = 'number', min = 0, max = 1, step = 0.05, fmt = 'percent', label = 'Share of offers' },
     { key = 'Market.payMult', cat = 'market', type = 'number', min = 1, max = 5, step = 0.1, label = 'Pay multiplier' },
@@ -195,7 +177,8 @@ Settings.schema = {
       choices = { { value = 'cash', label = 'Cash' }, { value = 'bank', label = 'Bank' } } },
     { key = 'Market.oxShop', cat = 'market', type = 'text', restart = true, label = 'ox_inventory shop', desc = 'Shop key read from ox_inventory/data/shops.lua. Empty: use the item list in config.lua.' },
 
-    -- Scooter
+    { key = 'Vehicle.allowOwn', cat = 'vehicle', type = 'bool', basic = true, label = 'Own vehicle allowed', desc = 'Off: couriers always take the lent scooter.' },
+    { key = 'Vehicle.intro', cat = 'vehicle', type = 'bool', basic = true, label = 'Walk-out cinematic', desc = 'A short shot of the courier walking out and getting on the scooter.' },
     { key = 'Vehicle.model', cat = 'vehicle', type = 'text', basic = true, required = true, label = 'Vehicle model', desc = 'Spawn name, e.g. faggio.' },
     { key = 'Vehicle.type', cat = 'vehicle', type = 'choice', label = 'Vehicle kind',
       choices = { { value = 'bike', label = 'Bike / scooter' }, { value = 'automobile', label = 'Car' } } },
@@ -207,7 +190,6 @@ Settings.schema = {
     { key = 'DutyBag.female.drawable', cat = 'vehicle', type = 'number', min = 0, max = 500, step = 1, label = 'Duty bag drawable (female)' },
     { key = 'DutyBag.female.texture', cat = 'vehicle', type = 'number', min = 0, max = 50, step = 1, label = 'Duty bag texture (female)' },
 
-    -- Player-run restaurants
     { key = 'PlayerRestaurants.enabled', cat = 'business', type = 'bool', basic = true, label = 'Player-run restaurants', desc = 'Give a restaurant a job in Places; its staff post orders at the clerk.' },
     { key = 'PlayerRestaurants.cut', cat = 'business', type = 'number', min = 0, max = 1, step = 0.05, fmt = 'percent', label = 'Business cut of each order' },
     { key = 'PlayerRestaurants.expireMin', cat = 'business', type = 'number', min = 1, max = 240, step = 1, label = 'Posted order expires after (min)' },
@@ -217,7 +199,7 @@ Settings.schema = {
         { value = 'auto', label = 'Auto' }, { value = 'Renewed-Banking', label = 'Renewed' }, { value = 'qb-banking', label = 'qb-banking' },
         { value = 'qb-management', label = 'qb-management' }, { value = 'esx_addonaccount', label = 'ESX society' }, { value = 'none', label = 'None' } } },
 
-    -- Phone and Discord
+    { key = 'Phone.courierApp', cat = 'logs', type = 'bool', restart = true, label = 'Courier phone app', desc = 'On pure-phone and whip_phone.' },
     { key = 'Phone.enabled', cat = 'logs', type = 'bool', basic = true, label = 'Phone notifications', desc = 'New offers also show on the phone.' },
     { key = 'Phone.resource', cat = 'logs', type = 'choice', label = 'Phone', choices = {
         { value = 'auto', label = 'Auto' }, { value = 'pure-phone', label = 'pure-phone' }, { value = 'lb-phone', label = 'lb-phone' },
@@ -233,7 +215,6 @@ Settings.schema = {
     { key = 'Discord.suspect', cat = 'logs', type = 'bool', label = 'Log suspected cheating' },
     { key = 'Discord.admin', cat = 'logs', type = 'bool', label = 'Log admin edits' },
 
-    -- Integrations (read once at start)
     { key = 'Framework', cat = 'integrations', type = 'choice', restart = true, label = 'Framework', choices = {
         { value = 'auto', label = 'Auto' }, { value = 'qbx', label = 'Qbox' }, { value = 'qb', label = 'QBCore' },
         { value = 'esx', label = 'ESX' }, { value = 'ox', label = 'ox_core' }, { value = 'standalone', label = 'None' } } },
@@ -243,7 +224,7 @@ Settings.schema = {
     { key = 'Target', cat = 'integrations', type = 'choice', restart = true, label = 'Target', choices = {
         { value = 'auto', label = 'Auto' }, { value = 'ox_target', label = 'ox' }, { value = 'qb-target', label = 'qb' },
         { value = 'qtarget', label = 'qtarget' }, { value = 'prompt', label = '[E] prompt' } } },
-    -- Config.Database stays in config.lua only: these settings are saved through it.
+
     { key = 'VehicleKeys', cat = 'integrations', type = 'text', restart = true, label = 'Vehicle keys', desc = 'auto, none or a resource name.' },
     { key = 'Fuel', cat = 'integrations', type = 'text', restart = true, label = 'Fuel', desc = 'auto, native or a resource name.' },
 }
@@ -276,7 +257,6 @@ function Settings.set(path, value)
     t[parts[#parts]] = value
 end
 
--- a checked value for a row, or nil when it does not fit
 function Settings.clean(row, value)
     if row.type == 'bool' then return value == true end
     if row.type == 'number' then
@@ -301,7 +281,6 @@ function Settings.clean(row, value)
     return nil
 end
 
--- applies a { [key] = value } map of changes onto Config; skips unknown keys and bad values
 function Settings.apply(map)
     if type(map) ~= 'table' then return end
     for key, value in pairs(map) do
@@ -309,14 +288,13 @@ function Settings.apply(map)
         if row and row.type ~= 'preset' then
             local v = Settings.clean(row, value)
             if v ~= nil then
-                if row.type == 'text' and v == '' then v = nil end -- empty text = not set
+                if row.type == 'text' and v == '' then v = nil end
                 Settings.set(key, v)
             end
         end
     end
 end
 
--- which preset of a preset row matches Config now (index), or nil = custom
 function Settings.presetIndex(row)
     for i, p in ipairs(row.presets) do
         local match = true
@@ -328,8 +306,6 @@ function Settings.presetIndex(row)
     return nil
 end
 
--- the values of every row now (to put them back later): clients keep config.lua's values this way, so a setting the
--- admin resets goes back to its default
 function Settings.snapshot()
     local out = {}
     for _, row in ipairs(Settings.schema) do

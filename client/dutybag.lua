@@ -1,31 +1,42 @@
--- Duty bag (Config.DutyBag): a courier bag on the back (clothing component 5) while on duty. The player's own bag is
--- kept and put back on sign-off, when the shift ends any other way, on logout and on resource stop.
---
--- The bag must never end up in a saved outfit. Whenever a clothing / outfit menu opens (Config.DutyBag.menuEvents),
--- the own bag goes back on first and the duty bag stays off until no page has had the screen for 3 s. A KVP copy of
--- the own bag lets a crash mid-shift be repaired on the next login.
-
 DutyBag = {}
 
 local C = Config.DutyBag or {}
 local COMPONENT = 5
 local MALE, FEMALE = joaat('mp_m_freemode_01'), joaat('mp_f_freemode_01')
 
-local saved      -- the player's own bag { drawable, texture, palette } while the duty bag is on
-local worn       -- the duty bag { drawable, texture } on the ped
+local saved
+local worn
 local wanted = false
 local suspendSeq = 0
 
 local function enabled() return C.enabled == true end
 
--- the duty bag for this ped as a global drawable (collection = local index in that add-on pack); nil if not streamed
+local toldMissing = false
+
+local function searchCollection(ped, localIndex)
+    local want = C.collection:lower()
+    for i = 0, GetNumberOfPedDrawableVariations(ped, COMPONENT) - 1 do
+        local name = GetPedCollectionNameFromDrawable(ped, COMPONENT, i)
+        if name and name:lower():find(want, 1, true) and GetPedCollectionLocalIndexFromDrawable(ped, COMPONENT, i) == localIndex then
+            return i
+        end
+    end
+end
+
 local function variant(ped)
     local model = GetEntityModel(ped)
     local v = model == MALE and C.male or model == FEMALE and C.female or nil
     if not v then return nil end
     if not C.collection then return v end
     local global = GetPedDrawableGlobalIndexFromCollection(ped, COMPONENT, C.collection, v.drawable)
-    if not global or global < 0 then return nil end
+    if not global or global < 0 then global = searchCollection(ped, v.drawable) end
+    if not global then
+        if not toldMissing then
+            toldMissing = true
+            print(('^3[pure-delivery] duty bag: no drawable %d in clothing pack "%s"^7'):format(v.drawable, C.collection))
+        end
+        return nil
+    end
     return { drawable = global, texture = v.texture }
 end
 
@@ -81,7 +92,7 @@ function DutyBag.restore()
 end
 
 local function suspend()
-    if not wanted then return end
+    if not enabled() or not wanted then return end
     if worn or saved then takeOff() end
     suspendSeq = suspendSeq + 1
     local mySeq = suspendSeq
@@ -97,11 +108,12 @@ local function suspend()
 end
 
 for _, name in ipairs(C.menuEvents or {}) do
-    -- server-sent and local triggers both arrive here; nothing is read from the arguments (idle while off duty)
-    RegisterNetEvent(name, function() if enabled() then suspend() end end)
+
+    RegisterNetEvent(name, function() suspend() end)
 end
 
--- a duty bag left on by a crash: put the own bag back once, after the character is in
+DutyBag.suspend = suspend
+
 local function repair()
     if not enabled() then return end
     CreateThread(function()

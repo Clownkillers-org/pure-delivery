@@ -1,18 +1,3 @@
--- Framework bridge, server side. Everything pure-delivery needs from a framework, an inventory or a vehicle keys
--- resource goes through here, so the rest works the same on Qbox, QBCore, ESX, ox_core or no framework at all.
--- Adapt this file for a custom framework.
---
---   Bridge.framework / Bridge.inventory / Bridge.keys   what was found
---   Bridge.identifier(src)                      the character's id (stats and refunds are kept per id)
---   Bridge.hasMoney()                           money can move on this framework
---   Bridge.getMoney(src, account)               'cash' or 'bank'
---   Bridge.addMoney(src, account, amount, reason) / Bridge.removeMoney(...)   true when done
---   Bridge.isAdmin(src)                         Config.Admin ace or framework group
---   Bridge.canWork(src)                         Config.Job check; returns ok, message
---   Bridge.onLoaded(fn(src)) / Bridge.onUnloaded(fn(src))
---   Bridge.itemCount(src, name) / removeItem / addItem / itemLabel(name) / itemExists(name)
---   Bridge.giveKeys(src, veh, plate) / Bridge.removeKeys(src, veh, plate)
-
 Bridge = { framework = 'standalone', inventory = 'none', keys = 'none' }
 
 local core
@@ -24,7 +9,7 @@ local function fire(list, src) for _, fn in ipairs(list) do call(fn, src) end en
 
 local function detectFramework()
     local f = Config.Framework or 'auto'
-    if f ~= 'auto' then return f end
+    if f ~= 'auto' and f ~= 'whip' then return f end
     if started('qbx_core') then return 'qbx' end
     if started('qb-core') then return 'qb' end
     if started('es_extended') then return 'esx' end
@@ -62,7 +47,6 @@ local function esx()
     return core
 end
 
--- the framework's player object (qb / qbx / esx), nil otherwise
 local function player(src)
     local f = Bridge.framework
     if f == 'qbx' then return call(function() return exports.qbx_core:GetPlayer(src) end) end
@@ -77,8 +61,6 @@ local function license(src)
     end
     return GetPlayerIdentifier(src, 0)
 end
-
--- Identity ------------------------------------------------------------------------------------------------------
 
 function Bridge.identifier(src)
     local f = Bridge.framework
@@ -96,7 +78,6 @@ function Bridge.identifier(src)
     return license(src)
 end
 
--- the character's name (the leaderboard), the player's name without one
 function Bridge.charName(src)
     local f = Bridge.framework
     local p = player(src)
@@ -114,11 +95,8 @@ function Bridge.charName(src)
     return GetPlayerName(src) or '?'
 end
 
--- Money ---------------------------------------------------------------------------------------------------------
-
 local function esxAccount(account) return account == 'cash' and 'money' or account end
 
--- ox_core: the character's bank account id (exports GetPlayer, GetCharacterAccount, CallAccount; ox_core v1)
 local function oxBank(src)
     local p = call(function() return exports.ox_core:GetPlayer(src) end)
     local charId = type(p) == 'table' and p.charId or nil
@@ -141,7 +119,6 @@ function Bridge.hasMoney()
     return f == 'qbx' or f == 'qb' or f == 'esx' or f == 'ox'
 end
 
--- ox_core: 'bank' is the character's ox_core account, 'cash' is ox_inventory's `money` item.
 function Bridge.getMoney(src, account)
     local f = Bridge.framework
     if f == 'qbx' then return call(function() return exports.qbx_core:GetMoney(src, account) end) or 0 end
@@ -178,7 +155,7 @@ function Bridge.addMoney(src, account, amount, reason)
         if account == 'bank' then return oxOk(oxCall(src, 'addBalance', { amount = amount, message = reason })) end
         return Bridge.addItem(src, 'money', amount)
     end
-    return true -- standalone: nothing to pay into
+    return true
 end
 
 function Bridge.removeMoney(src, account, amount, reason)
@@ -202,8 +179,6 @@ function Bridge.removeMoney(src, account, amount, reason)
     end
     return true
 end
-
--- Permissions and job ---------------------------------------------------------------------------------------
 
 function Bridge.isAdmin(src)
     if IsPlayerAceAllowed(src, Config.Admin.ace) then return true end
@@ -240,7 +215,6 @@ function Bridge.canWork(src)
     return true
 end
 
--- the player's job name and on-duty flag (nil on frameworks without jobs)
 function Bridge.jobName(src)
     local f = Bridge.framework
     local p = player(src)
@@ -253,7 +227,13 @@ function Bridge.jobName(src)
     return nil
 end
 
--- money into a business account (player-run restaurants). Config.Hooks.societyPay(job, amount) wins when set.
+function Bridge.isStaff(src, job)
+    local name, onduty = Bridge.jobName(src)
+    if name ~= job then return false, L('pr_not_staff') end
+    if Config.PlayerRestaurants.requireOnDuty and onduty == false then return false, L('not_on_duty') end
+    return true
+end
+
 function Bridge.societyPay(job, amount)
     local hook = Config.Hooks and Config.Hooks.societyPay
     if type(hook) == 'function' then
@@ -277,12 +257,8 @@ function Bridge.societyPay(job, amount)
     return false
 end
 
--- Character load / unload ------------------------------------------------------------------------------------
-
 function Bridge.onLoaded(fn) loadedFns[#loadedFns + 1] = fn end
 function Bridge.onUnloaded(fn) unloadedFns[#unloadedFns + 1] = fn end
-
--- Inventory --------------------------------------------------------------------------------------------------
 
 local function qbItems(src, name)
     local p = player(src)
@@ -314,6 +290,7 @@ function Bridge.itemCount(src, name)
 end
 
 function Bridge.removeItem(src, name, count)
+    if count <= 0 then return true end
     local inv = Bridge.inventory
     if inv == 'ox_inventory' then return call(function() return exports.ox_inventory:RemoveItem(src, name, count) end) and true or false end
     if inv == 'qs-inventory' then return call(function() return exports['qs-inventory']:RemoveItem(src, name, count) end) and true or false end
@@ -340,7 +317,6 @@ function Bridge.addItem(src, name, count)
     return false
 end
 
--- the item's display label, or nil when the item does not exist on this server
 function Bridge.itemLabel(name)
     local inv = Bridge.inventory
     if inv == 'ox_inventory' then
@@ -371,9 +347,6 @@ end
 
 function Bridge.itemExists(name) return Bridge.itemLabel(name) ~= nil end
 
--- Vehicle keys -----------------------------------------------------------------------------------------------
-
--- returns false only when the keys resource says the keys could not be given (then the scooter is useless)
 function Bridge.giveKeys(src, veh, plate)
     local k = Bridge.keys
     if k == 'qbx_vehiclekeys' then
@@ -404,7 +377,119 @@ function Bridge.removeKeys(src, veh, plate)
     end
 end
 
--- Start ------------------------------------------------------------------------------------------------------
+local function nothing() end
+
+function Bridge.notify(src, text, ntype)
+    TriggerClientEvent('pure-delivery:client:notify', src, text, ntype or 'inform')
+end
+
+function Bridge.isDead(src) return Player(src).state.isDead == true end
+
+function Bridge.waypoint(src, c) TriggerClientEvent('pure-delivery:client:waypoint', src, c.x, c.y) end
+
+function Bridge.sameCharacter(src, s) return Bridge.identifier(src) == s.id end
+
+Bridge.log, Bridge.clockOn, Bridge.clockOff, Bridge.levelUp, Bridge.startSession = nothing, nothing, nothing, nothing, nothing
+Bridge.wearBag, Bridge.dropBag, Bridge.bagMissing = nothing, nothing, nothing
+Bridge.trackDeposit, Bridge.onOffDuty = nothing, nothing
+
+World = setmetatable({}, { __index = function() return nothing end })
+
+function Bridge.gameClock()
+    local t = GlobalState.currentTime
+    if type(t) == 'table' and tonumber(t.hour) then
+        local w = GlobalState.weather
+        return tonumber(t.hour), type(w) == 'table' and w.weather or nil
+    end
+    if started('qb-weathersync') then
+        local hour = call(function() return exports['qb-weathersync']:getTime() end)
+        return tonumber(hour), call(function() return exports['qb-weathersync']:getWeatherState() end)
+    end
+end
+
+function Bridge.command(name, _, fn) RegisterCommand(name, fn, false) end
+
+local function refundDeposit(src, id, amount, online)
+    if online and Bridge.addMoney(src, Config.Deposit.account, amount, 'pure-delivery deposit refund') then return end
+    Storage.addRefund(id, amount)
+end
+
+function Bridge.takeDeposit(src, s)
+    local dep = Config.Deposit
+    if dep.amount <= 0 or not Bridge.hasMoney() then return true end
+    if Bridge.getMoney(src, dep.account) < dep.amount
+        or not Bridge.removeMoney(src, dep.account, dep.amount, 'pure-delivery deposit') then
+        return false, L('no_money', dep.amount, dep.account)
+    end
+    s.deposit = dep.amount
+    return true
+end
+
+function Bridge.settleDeposit(src, s, refund, online)
+    if refund then refundDeposit(src, s.id, s.deposit, online) end
+end
+
+function Bridge.payPendingRefund(src)
+    local id = Bridge.identifier(src)
+    if not id then return end
+    local amount = Storage.takeRefund(id)
+    if amount <= 0 then return end
+    if Bridge.addMoney(src, Config.Deposit.account, amount, 'pure-delivery deposit refund') then
+        Bridge.notify(src, L('refund', amount), 'success')
+    else
+        Storage.addRefund(id, amount)
+    end
+end
+
+local function spotClear(spot)
+    for _, veh in ipairs(GetAllVehicles()) do
+        local c = GetEntityCoords(veh)
+        if (c.x - spot.x) ^ 2 + (c.y - spot.y) ^ 2 < 4.0 then return false end
+    end
+    return true
+end
+
+function Bridge.nextSpot(spot)
+    local rad = math.rad(spot.w)
+    return vec4(spot.x - math.sin(rad) * 2.5, spot.y + math.cos(rad) * 2.5, spot.z, spot.w)
+end
+
+function Bridge.spawnScooter(src, s, spot, model, plate)
+    if not spotClear(spot) then
+        spot = Bridge.nextSpot(spot)
+        if not spotClear(spot) then return false, 'spot blocked' end
+    end
+    local V = Config.Vehicle
+    local veh = CreateVehicleServerSetter(joaat(model), V.type or 'bike', spot.x, spot.y, spot.z, spot.w)
+    local deadline = GetGameTimer() + 3000
+    while (not veh or veh == 0 or not DoesEntityExist(veh)) and GetGameTimer() < deadline do Wait(50) end
+    if not veh or veh == 0 or not DoesEntityExist(veh) then return false, 'vehicle not made' end
+    plate = plate()
+    SetEntityRoutingBucket(veh, GetPlayerRoutingBucket(src))
+    SetVehicleNumberPlateText(veh, plate)
+    local state = Entity(veh).state
+    state:set('fuel', V.fuel or 100.0, true)
+    state:set('pureDelivery', src, true)
+    if not Bridge.giveKeys(src, veh, plate) then
+        DeleteEntity(veh)
+        return false, 'no keys'
+    end
+    s.veh, s.netId, s.plate = veh, NetworkGetNetworkIdFromEntity(veh), plate
+    return true
+end
+
+function Bridge.scooter(s)
+    return s.veh and DoesEntityExist(s.veh) and s.veh or nil
+end
+
+function Bridge.deleteScooter(s, src)
+    local veh = Bridge.scooter(s)
+    if veh then
+        if src and GetPlayerName(src) then Bridge.removeKeys(src, veh, s.plate) end
+        DeleteEntity(veh)
+    end
+    s.veh, s.netId, s.plate = nil, nil, nil
+end
 
 function Bridge.init()
     Bridge.framework = detectFramework()
@@ -424,6 +509,17 @@ function Bridge.init()
     elseif f == 'ox' then
         AddEventHandler('ox:playerLoaded', function(src) fire(loadedFns, src) end)
         AddEventHandler('ox:playerLogout', function(src) fire(unloadedFns, src) end)
+    end
+
+    Bridge.onLoaded(Bridge.payPendingRefund)
+    if f == 'standalone' then
+        AddEventHandler('playerJoining', function()
+            local src = source
+            SetTimeout(5000, function() Bridge.payPendingRefund(src) end)
+        end)
+        if GetResourceState('whip_core') ~= 'missing' then
+            print('^3[pure-delivery] whip_core was not running yet: ensure it before pure-delivery^7')
+        end
     end
 
     print(('[pure-delivery] framework: %s, inventory: %s, vehicle keys: %s'):format(f, Bridge.inventory, Bridge.keys))

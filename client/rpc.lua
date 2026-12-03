@@ -1,18 +1,19 @@
--- RPC.await('name', ...) calls the server and returns its reply (nil after 10 s without one).
-
 RPC = {}
 
 local EVENT = 'pure-delivery:rpc'
 local seq, waiting = 0, {}
 
-RegisterNetEvent(EVENT .. ':reply', function(id, result)
-    local p = waiting[id]
-    if not p then return end
-    waiting[id] = nil
-    p:resolve(result)
-end)
+if not IsWhip then
+    RegisterNetEvent(EVENT .. ':reply', function(id, result)
+        local p = waiting[id]
+        if not p then return end
+        waiting[id] = nil
+        p:resolve(result)
+    end)
+end
 
 function RPC.await(name, ...)
+    if IsWhip then return Whip.core:Callback('pure-delivery:' .. name, ...) end
     seq = seq + 1
     local id = seq
     local p = promise.new()
@@ -24,5 +25,7 @@ function RPC.await(name, ...)
             p:resolve(nil)
         end
     end)
-    return Citizen.Await(p)
+    local r = Citizen.Await(p)
+    if type(r) == 'table' and r.busy then return nil, 'busy' end
+    return r
 end

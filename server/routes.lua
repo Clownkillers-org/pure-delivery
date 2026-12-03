@@ -1,7 +1,3 @@
--- Measured road distances (server). An admin's client measures the drive between every pickup point (restaurant,
--- store) and every door once, with the game's own path finder, and sends the metres here. They are kept in Storage
--- (blob 'routes') and read from memory; a measurement is only used between 1x and 2x the straight line.
-
 Routes = { cache = {} }
 
 local MAX_PAIRS = 2000
@@ -13,7 +9,6 @@ function Routes.load()
     Routes.cache = type(saved) == 'table' and saved or {}
 end
 
--- metres from a to b. key = 'from>doorId' when both ends are known places, so a measurement can be used
 function Routes.distance(a, b, key)
     local fn = Config.Hooks and Config.Hooks.routeDistance
     if type(fn) == 'function' then
@@ -28,7 +23,6 @@ function Routes.distance(a, b, key)
     return line * (Config.RoadFactor or 1.35)
 end
 
--- every pickup point and door, as the admin client needs them to measure (missing only, or all)
 local function pairsToMeasure(all)
     local froms = {}
     for _, r in ipairs(Config.Restaurants) do
@@ -48,13 +42,12 @@ local function pairsToMeasure(all)
     return list
 end
 
-RPC.register('routePairs', function(src, all)
+RPC.register('routePairs', { rateLimit = 2000, burst = 2, params = { { 'all', 'bool', false } } }, function(src, all)
     if not Bridge.isAdmin(src) then return nil end
     return pairsToMeasure(all == true)
 end)
 
--- results from the admin client: { [key] = metres }; only keys of real pairs and plausible lengths are kept
-RPC.register('routeSave', function(src, results)
+RPC.register('routeSave', { rateLimit = 2000, burst = 2, params = { { 'results', 'any' } } }, function(src, results)
     if not Bridge.isAdmin(src) or type(results) ~= 'table' then return { ok = false } end
     local valid = {}
     for _, p in ipairs(pairsToMeasure(true)) do valid[p.key] = p end
@@ -71,11 +64,10 @@ RPC.register('routeSave', function(src, results)
         end
     end
     Storage.setBlob('routes', Routes.cache)
-    print(('[pure-delivery] %s (%s) measured %d routes'):format(GetPlayerName(src) or '?', src, n))
+    print(('[pure-delivery] %s (%s) measured %d routes'):format(Bridge.charName(src), src, n))
     return { ok = true, msg = L('rt_saved', n) }
 end)
 
--- a place moved: its measurements are wrong now. prefix 'r:<id>>' (a restaurant) or suffix '><doorId>' (a door)
 function Routes.forget(part, isSuffix)
     local n = 0
     for key in pairs(Routes.cache) do

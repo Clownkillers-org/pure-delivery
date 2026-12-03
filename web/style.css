@@ -222,7 +222,8 @@ button.row:active { transform: scale(0.98); }
 .note { color: var(--dim); font-size: 1.35rem; line-height: 1.55; }
 .note:empty { display: none; }
 
-.acts { display: flex; gap: 0.8rem; }
+.acts { display: flex; flex-wrap: wrap; gap: 0.8rem; }
+.acts .act { flex: 1 1 auto; white-space: nowrap; }
 .acts:empty { display: none; }
 
 /* ---------------------------------------------------------------- right rail: the offer card, then the job HUD */

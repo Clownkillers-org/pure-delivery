@@ -1,7 +1,3 @@
-// pure-delivery page. The Lua side sends finished views (every text already in the player's language); this file only
-// draws them and posts clicks back. Pieces: the courier panel, the offer card, the job HUD, notices, the progress bar,
-// the [E] prompt, the location editor and its dialogs, and the sound effects (synthesized, nothing downloaded).
-
 (() => {
   const $ = (id) => document.getElementById(id);
   const resource = typeof GetParentResourceName === 'function' ? GetParentResourceName() : 'pure-delivery';
@@ -32,7 +28,6 @@
     return svg;
   }
 
-  // shows a panel: unhide, then add `on` next frame so its transition runs
   function show(node) {
     clearTimeout(node._hide);
     node.hidden = false;
@@ -44,10 +39,6 @@
     clearTimeout(node._hide);
     node._hide = setTimeout(() => { node.hidden = true; }, ms || 200);
   }
-
-  // Sounds ---------------------------------------------------------------------------------------------------
-  // Short sine / triangle notes, a soft attack and an exponential fade, through a low-pass. Each sound's `gain` is
-  // balanced so they come out about equally loud; volume (Config.Sounds.volume) scales them all.
 
   const C5 = 523.25, D5 = 587.33, E5 = 659.25, G5 = 783.99, A5 = 880.0;
   const SOUNDS = {
@@ -117,8 +108,6 @@
     } catch (err) { /* no audio device */ }
   }
 
-  // Stops (offer, HUD) ---------------------------------------------------------------------------------------
-
   function stopList(list, stops) {
     list.replaceChildren();
     (stops || []).forEach((s) => {
@@ -140,8 +129,6 @@
       list.append(li);
     });
   }
-
-  // Panel ----------------------------------------------------------------------------------------------------
 
   const board = $('board');
   let boardView = null;
@@ -243,7 +230,6 @@
     }
   }
 
-  // Shift summary ------------------------------------------------------------------------------------------
   let summaryTimer = null;
   function showSummary(d) {
     const box = $('summary');
@@ -261,7 +247,6 @@
     summaryTimer = setTimeout(() => hide(box, 260), Math.max(3, Number(d.seconds) || 12) * 1000);
   }
 
-  // Tutorial -----------------------------------------------------------------------------------------------
   function showTutorial(d) {
     const wrap = $('tutorial');
     const card = $('tutCard');
@@ -286,8 +271,6 @@
     draw();
     wrap.hidden = false;
   }
-
-  // Offer ----------------------------------------------------------------------------------------------------
 
   const offerEl = $('offer');
   let offer = null;
@@ -335,8 +318,6 @@
     offerTick();
     offerTimer = setInterval(offerTick, 250);
   }
-
-  // HUD ------------------------------------------------------------------------------------------------------
 
   const hudEl = $('hud');
   let hudData = null;
@@ -389,8 +370,6 @@
 
   setInterval(() => { if (hudData && (hudData.timer || hudData.countdown || hudData.food)) renderHud(); }, 1000);
 
-  // Notices --------------------------------------------------------------------------------------------------
-
   function toast(text, kind) {
     const box = $('toasts');
     const t = el('div', `toast ${kind || 'inform'}`);
@@ -404,8 +383,6 @@
       setTimeout(() => t.remove(), 200);
     }, ms);
   }
-
-  // Progress and prompt --------------------------------------------------------------------------------------
 
   function setProgress(d) {
     const p = $('progress');
@@ -438,8 +415,6 @@
     }
   }
 
-  // Dialogs --------------------------------------------------------------------------------------------------
-
   const modal = $('modal');
   let dialogDone = null;
 
@@ -452,7 +427,6 @@
     if (fn) fn(result);
   }
 
-  // { title, text, input: { label, value, placeholder }, ok, cancel, danger } -> Promise(value | true | null)
   function dialog(opts) {
     return new Promise((resolve) => {
       const d = $('dialog');
@@ -491,8 +465,6 @@
   }
 
   modal.addEventListener('mousedown', (e) => { if (e.target === modal) closeDialog(null); });
-
-  // Location editor ------------------------------------------------------------------------------------------
 
   const adminEl = $('admin');
   let admin = null;
@@ -548,11 +520,11 @@
       { key: 'export', label: t.export, sub: t.exportDesc, run: () => post('admin', { op: 'export' }).then((r) => { if (r && r.text) copyText(r.text); }) },
       { key: 'import', label: t.import, sub: t.importDesc, run: () => dialog({ title: t.import, input: { label: t.paste, area: true }, ok: t.import, cancel: t.cancel })
         .then((v) => { if (v) post('admin', { op: 'import', code: v }).then((r) => { if (r && r.data && setInfo) setInfo.data = r.data; }); }) },
-      { key: 'resetAll', label: t.resetAll, danger: true, run: () => dialog({ title: t.resetAll, text: t.resetAllConfirm, ok: t.confirm, cancel: t.cancel, danger: true })
+      admin.settingsHere !== false && { key: 'resetAll', label: t.resetAll, danger: true, run: () => dialog({ title: t.resetAll, text: t.resetAllConfirm, ok: t.confirm, cancel: t.cancel, danger: true })
         .then((v) => { if (v) post('admin', { op: 'settingsReset' }).then((r) => { if (r && r.data && setInfo) { setInfo.data = r.data; renderAdmin(); } }); }) },
       { key: 'reset', label: t.reset, sub: t.resetDesc, danger: true, run: () => dialog({ title: t.reset, text: t.resetConfirm, ok: t.confirm, cancel: t.cancel, danger: true })
         .then((v) => { if (v) adminAction('reset'); }) },
-    ];
+    ].filter(Boolean);
   }
 
   function detailActions(row) {
@@ -590,8 +562,6 @@
     }
     return list;
   }
-
-  // Settings ---------------------------------------------------------------------------------------------------
 
   function fmtValue(row, v) {
     const st = setInfo.schema.t;
@@ -699,15 +669,11 @@
     return line;
   }
 
-  // Tabs: one white pill per tab group that slides to the picked tab. FLIP: the pill's box is set once to the new
-  // tab, then it starts from the old tab's box with a transform and eases to none. `key` names the group, so a
-  // container reused for another group (places tabs / Basic-Advanced) jumps instead of sliding between them.
   function pill(box, key) {
     const target = box.querySelector(':scope > .on');
     let p = box.querySelector(':scope > .pill');
     if (!target) { if (p) p.remove(); box._pill = null; return; }
     if (!target.offsetWidth) {
-      // not laid out yet (the panel is still hidden): measure next frame
       if (!box._pillWait) {
         box._pillWait = true;
         requestAnimationFrame(() => { box._pillWait = false; pill(box, key); });
@@ -760,7 +726,6 @@
       pill(chips, 'chips');
       all.filter((r) => r.cat === setCat && r.type !== 'preset').forEach((r) => rows.append(settingRow(r)));
     } else {
-      // Basic: the few rows that matter, under their category names
       setInfo.schema.cats.forEach((c) => {
         const list = all.filter((r) => r.cat === c.id && r.basic);
         if (!list.length) return;
@@ -892,8 +857,6 @@
     if (!board.hidden) post('action', { action: 'close' });
   });
 
-  // Messages -------------------------------------------------------------------------------------------------
-
   window.addEventListener('message', (e) => {
     const d = e.data || {};
     switch (d.action) {
@@ -912,7 +875,6 @@
     }
   });
 
-  // Browser preview: index.html?demo (offer + HUD), ?demo=board, ?demo=market, ?demo=admin. Never used in game.
   const demo = new URLSearchParams(location.search).get('demo');
   if (demo === null || inGame) return;
   document.body.style.background = '#6f7480';

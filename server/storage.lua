@@ -1,9 +1,7 @@
--- Storage: courier stats, pending deposit refunds and the edited locations. oxmysql when it runs (tables are made
--- on start), else the server's own KVP store (no SQL needed). Everything here may yield.
-
 Storage = { kind = 'kvp' }
 
 local function sql(method, query, params)
+    if IsWhip then query = query:gsub('identifier', 'charId') end
     local p = promise.new()
     exports.oxmysql[method](exports.oxmysql, query, params or {}, function(result) p:resolve(result) end)
     return Citizen.Await(p)
@@ -22,7 +20,56 @@ local function kvpSet(key, value)
     if value == nil then DeleteResourceKvp(key) else SetResourceKvp(key, json.encode(value)) end
 end
 
+local OWNER = IsWhip and '`charId` INT UNSIGNED NOT NULL' or '`identifier` VARCHAR(64) NOT NULL'
+local COL = IsWhip and 'charId' or 'identifier'
+
+local TABLES = {
+    { 'pure_delivery_stats', ([[
+        CREATE TABLE IF NOT EXISTS `pure_delivery_stats` (
+            %s PRIMARY KEY,
+            `deliveries` INT UNSIGNED NOT NULL DEFAULT 0,
+            `earned` INT UNSIGNED NOT NULL DEFAULT 0,
+            `day` VARCHAR(10) NULL,
+            `earned_today` INT UNSIGNED NOT NULL DEFAULT 0%s
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]]):format(OWNER, IsWhip and '' or ',\n            `refund` INT UNSIGNED NOT NULL DEFAULT 0') },
+    { 'pure_delivery_profiles', ([[
+        CREATE TABLE IF NOT EXISTS `pure_delivery_profiles` (
+            %s PRIMARY KEY,
+            `rating` FLOAT NOT NULL DEFAULT 0,
+            `count` INT UNSIGNED NOT NULL DEFAULT 0,
+            `xp` INT UNSIGNED NOT NULL DEFAULT 0,
+            `best_streak` INT UNSIGNED NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]]):format(OWNER) },
+    { 'pure_delivery_history', ([[
+        CREATE TABLE IF NOT EXISTS `pure_delivery_history` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            %s,
+            `data` TEXT NOT NULL,
+            KEY `%s` (`%s`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]]):format(OWNER, COL, COL) },
+    { 'pure_delivery_kv', [[
+        CREATE TABLE IF NOT EXISTS `pure_delivery_kv` (
+            `name` VARCHAR(32) NOT NULL PRIMARY KEY,
+            `data` LONGTEXT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]] },
+    { 'pure_delivery_locations', [[
+        CREATE TABLE IF NOT EXISTS `pure_delivery_locations` (
+            `id` TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+            `data` LONGTEXT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]] },
+}
+
+local function initWhip()
+    Storage.kind = 'oxmysql'
+    for _, t in ipairs(TABLES) do
+        local ok, why = Whip.core:EnsureTable(t[1], t[2])
+        if ok == false then Whip.startProblem('table %s: %s', t[1], tostring(why)) end
+    end
+    Storage.ready = true
+end
+
 function Storage.init()
+    if IsWhip then return initWhip() end
     local want = Config.Database or 'auto'
     local hasSql = GetResourceState('oxmysql') == 'started'
     if want == 'oxmysql' or (want == 'auto' and hasSql) then
@@ -30,52 +77,13 @@ function Storage.init()
             print('^1[pure-delivery] Config.Database is oxmysql but oxmysql is not running; using KVP^7')
         else
             Storage.kind = 'oxmysql'
-            sql('query', [[
-                CREATE TABLE IF NOT EXISTS pure_delivery_stats (
-                    identifier VARCHAR(64) NOT NULL PRIMARY KEY,
-                    deliveries INT UNSIGNED NOT NULL DEFAULT 0,
-                    earned INT UNSIGNED NOT NULL DEFAULT 0,
-                    day VARCHAR(10) NULL,
-                    earned_today INT UNSIGNED NOT NULL DEFAULT 0,
-                    refund INT UNSIGNED NOT NULL DEFAULT 0
-                )
-            ]])
-            sql('query', [[
-                CREATE TABLE IF NOT EXISTS pure_delivery_profiles (
-                    identifier VARCHAR(64) NOT NULL PRIMARY KEY,
-                    rating FLOAT NOT NULL DEFAULT 0,
-                    count INT UNSIGNED NOT NULL DEFAULT 0,
-                    xp INT UNSIGNED NOT NULL DEFAULT 0,
-                    best_streak INT UNSIGNED NOT NULL DEFAULT 0
-                )
-            ]])
-            sql('query', [[
-                CREATE TABLE IF NOT EXISTS pure_delivery_history (
-                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                    identifier VARCHAR(64) NOT NULL,
-                    data TEXT NOT NULL,
-                    INDEX (identifier)
-                )
-            ]])
-            sql('query', [[
-                CREATE TABLE IF NOT EXISTS pure_delivery_kv (
-                    name VARCHAR(32) NOT NULL PRIMARY KEY,
-                    data LONGTEXT NOT NULL
-                )
-            ]])
-            sql('query', [[
-                CREATE TABLE IF NOT EXISTS pure_delivery_locations (
-                    id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
-                    data LONGTEXT NOT NULL
-                )
-            ]])
+            for _, t in ipairs(TABLES) do sql('query', t[2]) end
         end
     end
     Storage.ready = true
     print(('[pure-delivery] storage: %s'):format(Storage.kind))
 end
 
--- { deliveries, earned, today }
 function Storage.getStats(id)
     if Storage.kind == 'oxmysql' then
         local rows = sql('query', 'SELECT deliveries, earned, day, earned_today FROM pure_delivery_stats WHERE identifier = ?', { id })
@@ -109,7 +117,6 @@ function Storage.addDelivery(id, pay)
     kvpSet('stats:' .. id, s)
 end
 
--- a deposit refund for a player who left before it could be paid
 function Storage.addRefund(id, amount)
     if Storage.kind == 'oxmysql' then
         sql('update', [[
@@ -123,7 +130,6 @@ function Storage.addRefund(id, amount)
     kvpSet('stats:' .. id, s)
 end
 
--- takes the whole pending refund out (0 when none); the caller puts it back with addRefund if paying fails
 function Storage.takeRefund(id)
     if Storage.kind == 'oxmysql' then
         local rows = sql('query', 'SELECT refund FROM pure_delivery_stats WHERE identifier = ?', { id })
@@ -168,7 +174,6 @@ function Storage.clearLocations()
     kvpSet('locations', nil)
 end
 
--- a named JSON value (settings, and later feature data)
 function Storage.getBlob(name)
     if Storage.kind == 'oxmysql' then
         local rows = sql('query', 'SELECT data FROM pure_delivery_kv WHERE name = ?', { name })
@@ -193,7 +198,6 @@ function Storage.setBlob(name, data)
     kvpSet('blob:' .. name, data)
 end
 
--- a courier's profile: rating (average stars, 0 = none yet), count (rated deliveries), xp, bestStreak
 function Storage.getProfile(id)
     if Storage.kind == 'oxmysql' then
         local rows = sql('query', 'SELECT rating, count, xp, best_streak FROM pure_delivery_profiles WHERE identifier = ?', { id })
@@ -215,7 +219,6 @@ function Storage.setProfile(id, p)
     kvpSet('profile:' .. id, p)
 end
 
--- the last deliveries of a courier (newest first), kept to `keep` rows
 function Storage.addHistory(id, row, keep)
     if Storage.kind == 'oxmysql' then
         sql('insert', 'INSERT INTO pure_delivery_history (identifier, data) VALUES (?, ?)', { id, json.encode(row) })

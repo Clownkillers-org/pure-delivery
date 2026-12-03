@@ -684,16 +684,18 @@
     const r = { x: target.offsetLeft, y: target.offsetTop, w: target.offsetWidth, h: target.offsetHeight };
     const prev = box._pill && box._pill.key === key ? box._pill : null;
     p.style.transition = 'none';
-    p.style.left = `${r.x}px`;
-    p.style.top = `${r.y}px`;
-    p.style.width = `${r.w}px`;
-    p.style.height = `${r.h}px`;
+    const unit = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const rem = (v) => `${v / unit}rem`;
+    p.style.left = rem(r.x);
+    p.style.top = rem(r.y);
+    p.style.width = rem(r.w);
+    p.style.height = rem(r.h);
     box._pill = { key, x: r.x, y: r.y, w: r.w, h: r.h };
     if (!prev || (prev.x === r.x && prev.y === r.y && prev.w === r.w && prev.h === r.h)) {
       p.style.transform = 'none';
       return;
     }
-    p.style.transform = `translate(${prev.x - r.x}px, ${prev.y - r.y}px) scale(${prev.w / r.w}, ${prev.h / r.h})`;
+    p.style.transform = `translate(${rem(prev.x - r.x)}, ${rem(prev.y - r.y)}) scale(${prev.w / r.w}, ${prev.h / r.h})`;
     void p.offsetWidth;
     p.style.transition = 'transform 280ms cubic-bezier(0.2, 0.9, 0.3, 1.1)';
     p.style.transform = 'none';
@@ -885,7 +887,7 @@
       markers: 'Markers', markersOn: 'Shown while the editor is closed too', markersOff: 'Shown only while the editor is open',
       copy: 'Copy position', copyDesc: 'vec4 of where you stand, printed in F8 and copied.', reset: 'Reset to config.lua',
       resetDesc: 'Drops every change made in game.', resetConfirm: 'Drop every location change made in game?', deleteConfirm: 'Delete %s for good?',
-      name: 'Name', nameDoor: 'Door label (empty = street name)', save: 'Save', cancel: 'Cancel', confirm: 'Confirm', dist: '%d m away', close: 'Close' };
+      name: 'Name', nameDoor: 'Door label (empty = street name)', save: 'Save', cancel: 'Cancel', confirm: 'Confirm', dist: '%d m away', close: 'Close', menu: 'Menu', blip: 'Map icon', job: 'Job' };
     const doors = [];
     const streets = ['Grove Street', 'Forum Drive', 'Mirror Park Blvd', 'Nikola Place', 'West Mirror Drive', 'Carson Avenue', 'Jamestown Street', 'Brouge Avenue', 'Covenant Avenue', 'Strawberry Avenue', 'Davis Avenue', 'Macdonald Street'];
     streets.concat(streets, streets).forEach((s, i) => {
@@ -899,10 +901,10 @@
           { key: 'center_scooter', label: 'Scooter spot', desc: 'Stand at the kerb, facing the way the scooter should face.', dist: 44, coords: {} },
         ] },
         { id: 'restaurants', label: 'Restaurants', rows: [
-          { key: 1, label: 'Burger Shot', sub: 'Default', dist: 820, desc: 'Stand in front of the restaurant door, facing the street.', coords: {} },
-          { key: 2, label: 'Up-n-Atom Burger', sub: 'Default', dist: 1640, coords: {} },
-          { key: 3, label: 'Bean Machine', sub: 'Disabled', removed: true, dist: 960, coords: {} },
-          { key: 6, label: 'Taco Libre', sub: 'Added in game', custom: true, dist: 210, coords: {} },
+          { key: 1, label: 'Burger Shot', blip: 'Default', sub: 'Default', dist: 820, desc: 'Stand in front of the restaurant door, facing the street.', coords: {} },
+          { key: 2, label: 'Up-n-Atom Burger', blip: 'Default', sub: 'Default', dist: 1640, coords: {} },
+          { key: 3, label: 'Bean Machine', blip: 'Default', sub: 'Disabled', removed: true, dist: 960, coords: {} },
+          { key: 6, label: 'Taco Libre', blip: 'Default', sub: 'Added in game', custom: true, dist: 210, coords: {} },
         ] },
         { id: 'doors', label: 'Doors', rows: doors },
         { id: 'tools', label: 'Tools' },

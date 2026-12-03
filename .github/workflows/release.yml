@@ -1,5 +1,5 @@
-# Push a tag like v1.0.0 and this builds pure-delivery-v1.0.0.zip (one pure-delivery/ folder, no dev files) and
-# attaches it to a GitHub release.
+# Push a tag like v1.1.0 and this builds pure-delivery-legacy.zip (stream/) and pure-delivery-enhanced.zip (enhanced/ as
+# stream_enhanced/), and attaches both to a GitHub release. A server must never get both stream folders.
 name: release
 
 on:
@@ -14,14 +14,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build the zip
+      - name: Build the zips
         run: |
-          mkdir -p out/pure-delivery
-          rsync -a --exclude '.git*' --exclude '.github' --exclude '.luarc.json' --exclude 'selene.toml' \
-            --exclude 'dist' --exclude 'out' ./ out/pure-delivery/
-          cd out && zip -r "../pure-delivery-${GITHUB_REF_NAME}.zip" pure-delivery
+          for kind in legacy enhanced; do
+            mkdir -p "out/$kind/pure-delivery"
+            rsync -a --exclude '.git*' --exclude 'docs' --exclude 'tests' --exclude 'out' --exclude 'stream' \
+              --exclude 'enhanced' ./ "out/$kind/pure-delivery/"
+          done
+          cp -r stream out/legacy/pure-delivery/stream
+          cp -r enhanced out/enhanced/pure-delivery/stream_enhanced
+          (cd out/legacy && zip -r ../../pure-delivery-legacy.zip pure-delivery)
+          (cd out/enhanced && zip -r ../../pure-delivery-enhanced.zip pure-delivery)
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
-          files: pure-delivery-${{ github.ref_name }}.zip
-          generate_release_notes: true
+          files: |
+            pure-delivery-legacy.zip
+            pure-delivery-enhanced.zip
+          body_path: CHANGELOG.md

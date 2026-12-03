@@ -130,7 +130,7 @@ function F.env(files, resourceDir)
     E.json = { encode = encode, decode = decode }
     E.print = function(...) F.log[#F.log + 1] = table.concat({ ... }, ' ') end
     E.load = function(src, name, mode, env) return load(src, name, mode, env or E) end
-    E.Wait = function(ms) coroutine.yield(ms or 0) end
+    E.Wait = function(ms) coroutine.yield(math.max(ms or 0, 10)) end
     E.CreateThread = function(fn) thread(fn) end
     E.SetTimeout = function(ms, fn) thread(function() coroutine.yield(ms) fn() end) end
     E.Citizen = {

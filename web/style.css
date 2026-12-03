@@ -6,7 +6,7 @@
 @font-face { font-family: "MM"; font-weight: 700; src: url("fonts/Poppins-Bold.ttf") format("truetype"); }
 
 :root {
-  --u: clamp(0.72px, calc(100vh / 1080), 2px);
+  --u: max(0.82px, calc(100vh / 1080));
   --card: rgba(14, 15, 18, 0.88);
   --card-soft: rgba(14, 15, 18, 0.72);
   --fill: rgba(255, 255, 255, 0.08);
@@ -165,7 +165,7 @@ svg.ic { width: 1.8rem; height: 1.8rem; fill: currentColor; flex: none; }
 
 .who { display: flex; align-items: center; gap: 1.4rem; }
 .who-t { flex: 1; min-width: 0; }
-.who-t b { display: block; font: 700 1.9rem/1.2 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who-t b { display: block; font: 700 1.9rem/1.2 var(--font); overflow-wrap: anywhere; }
 .who-t span { display: block; margin-top: 0.2rem; color: var(--dim); font-size: 1.25rem; }
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
@@ -177,7 +177,7 @@ svg.ic { width: 1.8rem; height: 1.8rem; fill: currentColor; flex: none; }
   text-transform: uppercase;
   color: var(--dim);
 }
-.tile b { display: block; margin-top: 0.3rem; font: 700 1.75rem/1.2 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile b { display: block; margin-top: 0.3rem; font: 700 1.75rem/1.2 var(--font); overflow-wrap: anywhere; }
 
 .sec { display: flex; flex-direction: column; gap: 0.8rem; min-height: 0; }
 .rows { display: flex; flex-direction: column; gap: 0.2rem; overflow-y: auto; min-height: 0; margin-right: -0.6rem; padding-right: 0.6rem; }
@@ -196,7 +196,7 @@ svg.ic { width: 1.8rem; height: 1.8rem; fill: currentColor; flex: none; }
   transition: background-color 120ms ease, opacity 160ms ease, transform 160ms var(--pop);
 }
 .row .row-t { flex: 1; min-width: 0; }
-.row b { display: block; font-size: 1.45rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row b { display: block; font-size: 1.45rem; font-weight: 700; overflow-wrap: anywhere; }
 .row .row-s { display: block; margin-top: 0.15rem; color: var(--dim); font-size: 1.2rem; line-height: 1.35; }
 .row em { font-style: normal; color: var(--dim); font-size: 1.3rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .row.sel { background: #ffffff; color: var(--ink); }
@@ -258,7 +258,7 @@ button.row:active { transform: scale(0.98); }
 .badges:empty { display: none; }
 .badge { padding: 0.25rem 0.8rem; border-radius: 0.5rem; background: var(--pink-tint); color: var(--pink); font: 700 1.1rem/1.4 var(--font); white-space: nowrap; }
 .stop.two { align-items: flex-start; }
-.stop-t small { display: block; margin-top: 0.1rem; color: var(--dim); font-size: 1.15rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stop-t small { display: block; margin-top: 0.1rem; color: var(--dim); font-size: 1.15rem; font-weight: 500; overflow-wrap: anywhere; }
 .note { white-space: pre-line; }
 .o-pay { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: 1rem 1.2rem; border-radius: 0.9rem; background: var(--fill); }
 .o-pay span { color: var(--dim); font-size: 1.25rem; }
@@ -267,7 +267,7 @@ button.row:active { transform: scale(0.98); }
 .stops { list-style: none; display: flex; flex-direction: column; gap: 0.4rem; }
 .stops:empty { display: none; }
 .stop { display: flex; align-items: center; gap: 1rem; min-height: 2.6rem; font-size: 1.3rem; }
-.stop .stop-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stop .stop-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .stop .stop-v { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stop.done { opacity: 0.4; }
 .stop.next .pin { background: #ffffff; }
@@ -433,13 +433,11 @@ button.row:active { transform: scale(0.98); }
 .seg > .pill { border-radius: 0.7rem; }
 .chips > .pill { border-radius: 1.5rem; }
 .seg button {
-  height: 3.6rem;
+  min-height: 3.6rem;
   border-radius: 0.7rem;
   color: var(--dim);
-  font: 700 1.25rem/1 var(--font);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font: 700 1.25rem/1.15 var(--font);
+  overflow-wrap: anywhere;
   padding: 0 0.6rem;
   position: relative;
   z-index: 1;
@@ -494,15 +492,13 @@ button.row:active { transform: scale(0.98); }
 .sval { display: flex; align-items: center; gap: 0.2rem; flex: none; }
 .sval .v {
   min-width: 9rem;
-  height: 3rem;
-  padding: 0 0.8rem;
+  min-height: 3rem;
+  padding: 0.7rem 0.8rem;
   border-radius: 0.6rem;
   text-align: center;
-  font: 700 1.3rem/3rem var(--font);
+  font: 700 1.3rem/1.2 var(--font);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   max-width: 16rem;
 }
 button.v:hover { background: rgba(255, 255, 255, 0.1); }
@@ -609,3 +605,5 @@ button.v:hover { background: rgba(255, 255, 255, 0.1); }
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }
+
+@media (max-height: 40rem) { .rail { top: 3.2rem; } }

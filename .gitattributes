@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.ttf binary
+*.png binary
+*.webp binary
+*.ydd binary
+*.ytd binary
+*.ymt binary
+*.meta text eol=lf

@@ -35,7 +35,7 @@ One resource for every framework.
 
 ## 1.0.0
 
-The first public release.
+The first version.
 
 - Runs on Qbox, QBCore, ESX, ox_core or standalone, with no hard dependencies; every integration is found by itself or
   forced in the panel.

@@ -1,4 +1,13 @@
-<h1 align="center">Pure Delivery</h1>
+<p align="center">
+  <a href="https://purefx.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/purefx-on-dark.svg">
+      <img alt="PureFX" src="docs/brand/purefx-on-light.svg" width="220">
+    </picture>
+  </a>
+</p>
+
+<h3 align="center">Pure Delivery</h3>
 <p align="center"><b>A food and market courier job for FiveM. One resource for every framework.</b></p>
 
 <p align="center">
@@ -161,18 +170,17 @@ exports['pure-delivery']:PostOrder(src, 'burgershot', '2x Burger, Cola')
 `Config.Hooks` takes server functions: `onOffer`, `onDelivered`, `onShiftStart`, `onShiftEnd`, `canWork`,
 `routeDistance`, `societyPay`.
 
-The tests play a full shift outside the game, with plain Lua 5.4. The second path is optional and adds the WHIP part:
-
-```
-lua tests/run.lua . path/to/whip_core
-lua tests/client.lua . path/to/whip_core
-```
-
 ## Credits and license
 
 - By fozen, [PureFX](https://purefx.dev).
 - **The courier bag's 3D model:** original author unknown. If it is yours, tell us and we will credit you or remove it.
 - Font: Poppins (SIL Open Font License, `web/fonts/OFL.txt`).
-- Grand Theft Auto V and its assets belong to Rockstar Games. This is not affiliated with Rockstar Games or Take-Two.
 
 License: [CC BY-NC-SA 4.0](LICENSE.md). Keep the credit, do not sell it, and share changes under the same license.
+
+---
+
+<p align="center">
+  <sub>Free, by <a href="https://purefx.dev">PureFX</a>. Made by fozen. More scripts at <a href="https://purefx.dev">purefx.dev</a> · help at <a href="https://discord.purefx.dev">discord.purefx.dev</a></sub><br>
+  <sub>PureFX is not affiliated with, approved, sponsored or endorsed by Rockstar Games or Take-Two Interactive. Grand Theft Auto and GTA V are their trademarks.</sub>
+</p>

@@ -15,7 +15,7 @@ One resource for every framework.
 - **On the map:** the lent scooter and the surge zones, on every framework.
 - **Update check** at start (`Config.UpdateCheck`).
 - **Discord webhook from server.cfg:** `set pure_delivery_webhook "..."`.
-- Downloads for FiveM Legacy and GTA V Enhanced.
+- Downloads for FiveM Legacy and GTA V Enhanced, whose newest server runs Lua 5.5.
 
 ### Fixed
 

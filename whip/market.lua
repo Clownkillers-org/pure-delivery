@@ -27,8 +27,8 @@ function Market.loadSource()
     for _, shop in ipairs(shops()) do
         if wanted(shop) and type(shop.catalog) == 'table' then
             local goods = {}
-            for item, price in pairs(shop.catalog) do
-                price = tonumber(type(price) == 'table' and price.price or price)
+            for item, offer in pairs(shop.catalog) do
+                local price = tonumber(type(offer) == 'table' and offer.price or offer)
                 local label = not (MK.exclude or {})[item] and Bridge.itemLabel(item)
                 if label and Market.addItem(item, label, price) then goods[item] = price end
             end

@@ -52,9 +52,9 @@ RPC.register('routeSave', { rateLimit = 2000, burst = 2, params = { { 'results',
     local valid = {}
     for _, p in ipairs(pairsToMeasure(true)) do valid[p.key] = p end
     local n = 0
-    for key, m in pairs(results) do
+    for key, raw in pairs(results) do
         local p = valid[key]
-        m = tonumber(m)
+        local m = tonumber(raw)
         if p and m then
             local line = straight(p.a, p.b)
             if m >= line * 0.95 and m <= line * 3.0 then

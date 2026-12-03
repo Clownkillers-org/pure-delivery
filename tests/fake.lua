@@ -149,7 +149,7 @@ function F.env(files, resourceDir)
     E.GetCurrentResourceName = function() return self end
     E.GetInvokingResource = function() return F.invoking end
     E.GetResourceState = function(r) return F.states[r] or 'missing' end
-    E.GetResourceMetadata = function(_, key) return key == 'version' and '1.1.0' or nil end
+    E.GetResourceMetadata = function(res, key) return key == 'version' and (res == 'whip_core' and F.coreVersion or '1.1.0') or nil end
     E.LoadResourceFile = function(res, path)
         local f = io.open((F.resources or {})[res] .. '/' .. path, 'rb')
         local s = f and f:read('a')

@@ -4,6 +4,9 @@ local RESOURCE = GetCurrentResourceName()
 local offDutyFns = {}
 local unloadedFns = {}
 
+local ANY_METADATA
+if Whip.versionAtLeast(GetResourceMetadata('whip_core', 'version', 0), '1.6.2') then ANY_METADATA = false end
+
 local function jobKey() return Config.WhipJob.key end
 
 local function fire(list, src)
@@ -175,11 +178,11 @@ end
 function Bridge.itemCount(src, name) return tonumber((Whip.core:GetItemCount(src, name))) or 0 end
 
 function Bridge.removeItem(src, name, count)
-    return Whip.core:RemoveItem(src, name, count, nil, { reason = 'Market order handed over' }) and true or false
+    return Whip.core:RemoveItem(src, name, count, ANY_METADATA, { reason = 'Market order handed over' }) and true or false
 end
 
 function Bridge.addItem(src, name, count)
-    return Whip.core:AddItem(src, name, count, nil, { reason = 'Market order not handed over' }) and true or false
+    return Whip.core:AddItem(src, name, count, ANY_METADATA, { reason = 'Market order not handed over' }) and true or false
 end
 
 function Bridge.itemLabel(name)

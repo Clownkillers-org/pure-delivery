@@ -277,8 +277,9 @@ do
     noErrors('qb', F)
 end
 
-if whipCore then
+for _, version in ipairs(whipCore and { '1.6.1', '1.6.2' } or {}) do
     local F = fresh()
+    F.coreVersion = version
     F.states.whip_core, F.states.oxmysql, F.states.whip_phone = 'started', 'started', 'started'
     F.resources = { whip_core = whipCore }
     local called, callbacks, holds, sql = {}, {}, {}, { kv = {}, history = {}, stats = {}, profiles = {} }
@@ -323,7 +324,11 @@ if whipCore then
     end)
     def('GetItemDef', function(n) return { name = n:upper() } end)
     def('GetItemCount', function(src, n) return F.players[src].items[n] or 0 end)
-    def('RemoveItem', function(src, n, c) F.players[src].items[n] = F.players[src].items[n] - c return true end)
+    def('RemoveItem', function(src, n, c, meta)
+        F.meta = { meta }
+        F.players[src].items[n] = F.players[src].items[n] - c
+        return true
+    end)
     def('SpawnNpc', function() return 1, 2 end)
     def('AddPoint', function() return (called.AddPoint or 0) end)
     def('GetHeldPropsTag', function() return nil end)
@@ -334,7 +339,6 @@ if whipCore then
     def('__GetSetting', function(key) if key == 'Pay.base' then return 33 end end)
     F.exports.whip_core = W
     F.exports.whip_phone = { Push = function() return true end, Notify = function() F.phoned = true return true end }
-    local function q(fn) return function(_, query, params, cb) cb(fn(query, params)) end end
     local function dispatch(query, p)
         F.badSql = F.badSql or (query:find('identifier', 1, true) and query)
         if query:find('INSERT INTO pure_delivery_history', 1, true) then table.insert(sql.history, 1, { data = p[2] }) return 1 end
@@ -405,6 +409,7 @@ if whipCore then
         return not ok and type(why) == 'string'
     end)
     places('whip', F, E, call)
+    check('whip: the skipped metadata fits whip_core ' .. version, (F.meta[1] == false) == (version == '1.6.2'))
     check('whip: offers reach the phone', F.phoned == true)
     check('whip: activity is logged', (called.LogActivity or 0) > 3)
     check('whip: no query names the other frameworks\' column', not F.badSql)

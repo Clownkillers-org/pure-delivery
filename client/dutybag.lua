@@ -28,16 +28,16 @@ local function variant(ped)
     local v = model == MALE and C.male or model == FEMALE and C.female or nil
     if not v then return nil end
     if not C.collection then return v end
-    local global = GetPedDrawableGlobalIndexFromCollection(ped, COMPONENT, C.collection, v.drawable)
-    if not global or global < 0 then global = searchCollection(ped, v.drawable) end
-    if not global then
+    local index = GetPedDrawableGlobalIndexFromCollection(ped, COMPONENT, C.collection, v.drawable)
+    if not index or index < 0 then index = searchCollection(ped, v.drawable) end
+    if not index then
         if not toldMissing then
             toldMissing = true
             print(('^3[pure-delivery] duty bag: no drawable %d in clothing pack "%s"^7'):format(v.drawable, C.collection))
         end
         return nil
     end
-    return { drawable = global, texture = v.texture }
+    return { drawable = index, texture = v.texture }
 end
 
 local function kvpKey()

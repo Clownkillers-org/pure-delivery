@@ -133,10 +133,10 @@ local lastAt = {}
 local function pureRequest(name)
     return function(src, data)
         local charId = Bridge.identifier(src)
-        if not charId then return nil, 'no_character' end
+        if not charId then return { error = L('no_answer') } end
         local now = GetGameTimer()
         lastAt[src] = lastAt[src] or {}
-        if lastAt[src][name] and now - lastAt[src][name] < RATES[name] then return nil, 'rate_limited' end
+        if lastAt[src][name] and now - lastAt[src][name] < RATES[name] then return { error = L('no_answer') } end
         lastAt[src][name] = now
         local r, why = ACTIONS[name](src, charId, data)
         if r == false or r == nil then return { error = why or L('no_answer') } end

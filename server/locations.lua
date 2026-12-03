@@ -18,9 +18,9 @@ end
 
 local function cleanMenu(list)
     local menu = {}
-    for _, item in ipairs(type(list) == 'table' and list or {}) do
-        if type(item) == 'string' then
-            item = item:gsub('[%c<>]', ''):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 32)
+    for _, raw in ipairs(type(list) == 'table' and list or {}) do
+        if type(raw) == 'string' then
+            local item = raw:gsub('[%c<>]', ''):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 32)
             if item ~= '' and #menu < 20 then menu[#menu + 1] = item end
         end
     end

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.0
+
+Seven options for the courier job, each with its own switch in the settings. Based on ideas by **Vitorh295**
+([Clownkillers-org](https://github.com/Clownkillers-org/pure-delivery)).
+
+### Added
+
+- **Choose your pay** (on): couriers pick bank or cash in the panel or the phone app. `Config.PayChoice`
+- **Scooter bays** (on): put the lent scooter away and get the deposit back, or take another one during the shift. A
+  busy spot no longer blocks the next courier. `Config.ScooterBays`
+- **Keep the scooter** (off): it stays after sign-off, until it is put away or left alone for too long.
+  `Config.KeepScooter`
+- **Box and photo** (off): put a box down at the door and take a photo of it, instead of handing the bag over.
+  `Config.DropOff`
+- **Package item** (off): every collected order is a real item. `Config.Package`, and see the README.
+- **Eats bag item** (off, WHIP only): a bag that holds the packages. `Config.EatsItem`
+- **Deposit from cash first** (off, WHIP only), the rest from the bank. `Config.Deposit.cashFirst`
+
+### Fixed
+
+- A scooter left at the spot where it was handed out counted as not returned, so the deposit was lost.
+- WHIP: a restart of this resource during a shift kept the courier's deposit.
+
 ## 1.1.0
 
 One resource for every framework.

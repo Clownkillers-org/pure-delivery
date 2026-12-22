@@ -16,7 +16,7 @@ local function strings()
         'o_accept', 'o_decline', 'o_pay', 'ui_tag_next', 'ui_tag_done', 'ui_history', 'hi_week', 'hi_best', 'hi_last',
         'hi_none', 'hi_leaders', 'ui_level', 'ph_route', 'ph_now', 'ph_offer', 'ph_order', 'ph_shop', 'ph_pickup',
         'ph_deliver', 'ph_list', 'ph_left', 'ph_refund', 'door_fallback', 'ph_signed_off', 'ui_back', 'ph_confirm_stop',
-        'ph_confirm_abandon',
+        'ph_confirm_abandon', 'ui_pay_into', 'ui_bank', 'ui_cash', 'ui_new_scooter', 't_photo', 'h_photo',
     }
     local t = {}
     for _, k in ipairs(keys) do t[k] = L(k) end
@@ -117,6 +117,30 @@ local ACTIONS = {
         Delivery.endShift(src, 'manual')
         return view(src, { onDuty = false })
     end,
+    payto = function(src, _, args)
+        local to = type(args) == 'table' and args.to
+        if to ~= 'cash' and to ~= 'bank' then return false end
+        local r = Delivery.payTo(src, to)
+        if not r.ok then return false, L('not_on') end
+        return view(src, r.state)
+    end,
+    scooter = function(src)
+        if not Scooter.atHub(src) then
+            Bridge.waypoint(src, Config.JobCenter.scooter)
+            return false, L('bay_go')
+        end
+        local r = Delivery.scooter(src)
+        if not r.ok then return false, r.err or L('not_on') end
+        return view(src, r.state)
+    end,
+    photo = function(src, _, args)
+        local id = idOf(args)
+        local ready, why = Delivery.canPhoto(src, id)
+        if not ready then return false, why or L('order_unknown') end
+        if whipPhone() then exports.whip_phone:Close(src) end
+        TriggerClientEvent('pure-delivery:client:dropoff', src, id)
+        return true
+    end,
     history = function(_, charId) return History.view(charId) or false, L('hi_none') end,
     route = function(src)
         if not Delivery.session(src) then
@@ -127,7 +151,8 @@ local ACTIONS = {
         return true
     end,
 }
-local RATES = { state = 300, accept = 250, decline = 250, pause = 500, abandon = 500, signoff = 1000, history = 1000, route = 1000 }
+local RATES = { state = 300, accept = 250, decline = 250, pause = 500, abandon = 500, signoff = 1000, history = 1000, route = 1000,
+    payto = 300, scooter = 2000, photo = 1000 }
 
 local lastAt = {}
 local function pureRequest(name)

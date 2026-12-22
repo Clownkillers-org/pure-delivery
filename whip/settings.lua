@@ -28,6 +28,7 @@ Whip.configPage({
         } },
         { label = 'Pay', settings = {
             enum('PayAccount', 'Pay into', { { value = 'bank', label = 'Bank' }, { value = 'cash', label = 'Cash' } }),
+            bool('PayChoice', 'Couriers choose their pay', 'They pick bank or cash in the panel or the phone app.'),
             int('Pay.dailyCap', 'Daily cap', 0, 100000, '$', '0 = no cap.'),
             num('Pay.base', 'Base pay per order', 0, 1000, 1, '$'),
             num('Pay.perKm', 'Pay per km', 0, 500, 1, '$'),
@@ -40,6 +41,7 @@ Whip.configPage({
             num('Pay.bonusCap', 'All bonuses together (max)', 0, 2, 0.01),
             int('Deposit.amount', 'Scooter deposit', 0, 10000, '$', '0 = no deposit. Held, and given back when the scooter comes back.'),
             enum('Deposit.account', 'Deposit taken from', { { value = 'bank', label = 'Bank' }, { value = 'cash', label = 'Cash' } }),
+            bool('Deposit.cashFirst', 'Deposit from cash first', 'Takes the cash they carry, then the bank for the rest.'),
             num('Deposit.refundMinHealth', 'Scooter health for the deposit', 0, 1000, 50, nil, 'Average of body and engine, 0-1000.'),
             num('Deposit.returnRadius', 'Return distance', 5, 200, 5, 'm', 'From the hub or a restaurant.'),
         } },
@@ -100,6 +102,9 @@ Whip.configPage({
         } },
         { label = 'Orders', settings = {
             int('OrderTimeoutS', 'Time to deliver', 120, 3600, 's'),
+            bool('DropOff.enabled', 'Box and photo', 'Put a box down at the door and take a photo, instead of the hand-over.'),
+            bool('Package.enabled', 'Package item', 'Collected orders are an item in the pockets until the door.'),
+            bool('EatsItem.enabled', 'Eats bag item', 'A bag for the packages, given at sign-on and taken back at sign-off. Needs the package item.'),
             range('DoorRouteM', 'Route length', 100, 20000, 'm'),
             bool('Routes.useMeasured', 'Use measured routes', 'Road distances measured in game (/deliveryadmin > Tools > Measure routes).'),
             num('RoadFactor', 'Road factor', 1, 3, 0.05, nil, 'Straight line x this when no road distance is known.'),
@@ -148,6 +153,11 @@ Whip.configPage({
         } },
         { label = 'Scooter', settings = {
             bool('Vehicle.allowOwn', 'Own vehicle allowed', 'Off: couriers always take the lent scooter.'),
+            bool('ScooterBays.enabled', 'Scooter bays', 'Put the scooter away or take another one at the hub.'),
+            num('ScooterBays.radius', 'Bay size', 3, 15, 1, 'm'),
+            bool('KeepScooter.enabled', 'Keep the scooter after the shift', 'It is collected once the courier leaves it for too long.'),
+            num('KeepScooter.radius', 'Kept scooter: how far away', 10, 500, 5, 'm'),
+            int('KeepScooter.seconds', 'Kept scooter: for how long', 10, 3600, 's'),
             bool('Vehicle.intro', 'Walk-out cinematic', 'A short shot of the courier walking out and getting on the scooter.'),
             { key = 'Vehicle.model', type = 'string', label = 'Vehicle model', maxLen = 32, help = 'Spawn name, e.g. faggio.' },
             { key = 'Vehicle.platePrefix', type = 'string', label = 'Plate prefix', minLen = 0, maxLen = 4, pattern = '^[%w]*$', patternWhy = 'letters and digits only' },

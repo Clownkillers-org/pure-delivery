@@ -148,6 +148,8 @@
       stats.append(t);
     });
 
+    renderPay(v.payTo);
+
     const hist = $('bHist');
     hist.replaceChildren();
     hist.hidden = !v.history;
@@ -179,6 +181,25 @@
       btn.addEventListener('click', () => post('action', { action: a.id }));
       acts.append(btn);
     });
+  }
+
+  function renderPay(pay) {
+    $('bPay').hidden = !pay;
+    if (!pay) return;
+    $('bPayLabel').textContent = pay.label;
+    const seg = $('bPaySeg');
+    seg.replaceChildren(...pay.options.map((o) => {
+      const btn = el('button', o.id === pay.value ? 'on' : '', o.label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        if (pay.value === o.id) return;
+        pay.value = o.id;
+        renderPay(pay);
+        post('action', { action: 'payTo', account: o.id });
+      });
+      return btn;
+    }));
+    pill(seg, 'pay');
   }
 
   $('bClose').addEventListener('click', () => post('action', { action: 'close' }));
@@ -413,6 +434,22 @@
       void p.offsetWidth;
       p.classList.add('pop');
     }
+  }
+
+  function setFinder(d) {
+    if (d.flash) {
+      const f = $('flash');
+      f.hidden = true;
+      void f.offsetWidth;
+      f.hidden = false;
+      return;
+    }
+    const f = $('finder');
+    f.hidden = !d.on;
+    f.classList.toggle('ready', !!d.ready);
+    $('fShoot').textContent = d.shoot;
+    $('fCancel').textContent = d.cancel;
+    document.body.classList.toggle('shooting', !!d.on);
   }
 
   const modal = $('modal');
@@ -870,6 +907,7 @@
       case 'toast': toast(d.text, d.kind); break;
       case 'progress': setProgress(d); break;
       case 'prompt': setPrompt(d); break;
+      case 'photo': setFinder(d); break;
       case 'admin': setAdmin(d.view || null); break;
       case 'summary': showSummary(d); break;
       case 'tutorial': showTutorial(d); break;
@@ -938,6 +976,7 @@
         { title: 'Forum Drive', tags: [{ text: 'Next', warn: true }], meta: ['1.9 km', '+ tip'], pay: '$58–107' },
         { title: 'Carson Avenue', meta: ['2.6 km', '+ tip'], pay: '$66–118' },
       ],
+      payTo: { label: 'Pay into', value: 'bank', options: [{ id: 'bank', label: 'Bank' }, { id: 'cash', label: 'Cash' }] },
       actions: [{ id: 'abandon', label: 'Drop order', danger: true }, { id: 'clockOff', label: 'End shift' }],
     } });
     if (demo === 'market') {
@@ -994,6 +1033,7 @@
         { title: 'Offers come to you', body: 'While on shift, order offers pop up on the right: the restaurant, the distance and the pay. Press Enter to accept or Backspace to decline.' },
         { title: 'Collect at the front', body: '' }] });
     }
+    if (demo === 'photo') send({ action: 'photo', on: true, ready: true, shoot: 'Take the photo', cancel: 'Cancel' });
     send({ action: 'prompt', key: 'E', label: 'Hand over order' });
     send({ action: 'progress', label: 'Handing over the order...', duration: 3000, cancel: 'Cancel' });
     toast('Delivered: $84 (tip $9, bonus 7%).', 'success');

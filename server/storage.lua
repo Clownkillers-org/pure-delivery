@@ -219,6 +219,10 @@ function Storage.setProfile(id, p)
     kvpSet('profile:' .. id, p)
 end
 
+function Storage.getPayTo(id) return kvpGet('payto:' .. id) end
+
+function Storage.setPayTo(id, account) kvpSet('payto:' .. id, account) end
+
 function Storage.addHistory(id, row, keep)
     if Storage.kind == 'oxmysql' then
         sql('insert', 'INSERT INTO pure_delivery_history (identifier, data) VALUES (?, ?)', { id, json.encode(row) })

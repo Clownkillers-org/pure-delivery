@@ -5,6 +5,8 @@
   const CART = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2.6l.6 2H21l-2.2 8.2a2 2 0 0 1-1.9 1.5H8.6l.5 1.8H19v2H7.6L4.1 5H3V3zm5.5 16.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm9 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></svg>';
   const ROUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.2"/><path d="M6 15.8V12a3 3 0 0 1 3-3h6a3 3 0 0 0 0-6h-3"/><path d="M17.5 14.5l1.5 1.5 3-3"/></svg>';
 
+  const CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3.2l1.6-2.5h6.4L16.8 8H20a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.3" r="3.4"/></svg>';
+
   const money = (n) => '$' + Math.floor(Math.abs(+n || 0)).toLocaleString('en-US');
   const km = (m) => ((+m || 0) / 1000).toFixed(1) + ' km';
   const mmss = (s) => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -23,6 +25,7 @@
   function take(app, v) {
     const s = app.state;
     if (!v || typeof v !== 'object') return;
+    if (s.pay) v.payTo = s.pay;
     s.v = v; s.at = Date.now();
     if (!v.offer) app.dismiss('offer');
     tick(app);
@@ -71,9 +74,12 @@
     if (market && j.phase === 'shop') step = fmt(T(app, 'ph_shop'), j.market.store);
     else if (j.phase === 'pickup') step = fmt(T(app, 'ph_pickup'), j.restLabel || '');
     else step = T(app, 'ph_deliver');
-    const stops = j.orders.map((o, i) => K.row({
+    const name = (o) => o.label || `${T(app, 'door_fallback')} ${j.orders.indexOf(o) + 1}`;
+    const photos = j.orders.filter((o) => o.placed && !o.delivered);
+    if (photos.length) step = fmt(T(app, 'h_photo'), name(photos[0]));
+    const stops = j.orders.map((o) => K.row({
       icon: o.delivered ? I.check : (market ? CART : BAG),
-      label: K.esc(o.label || `${T(app, 'door_fallback')} ${i + 1}`),
+      label: K.esc(name(o)),
       sub: K.esc(o.items || km(o.meters)),
       value: o.delivered ? `<em class="cr-tag done">${K.esc(T(app, 'ui_tag_done'))}</em>` : `${money(o.payMin)}+`,
       html: true,
@@ -81,7 +87,10 @@
     const list = market ? K.list(j.market.lines.map((l) => K.row({ label: `${l.qty}x ${l.label}`, value: money(l.qty * (l.price || 0)) })),
       { header: T(app, 'ph_list'), footer: fmt(T(app, 'ph_refund'), j.market.estimate || 0) }) : '';
     return hero(app, T(app, 'ph_order'), market ? j.market.store : (j.restLabel || ''), mmss(left), step, 'job')
-      + K.list([K.row({ icon: ROUTE, label: T(app, 'ph_route'), act: 'route', hint: T(app, 'ph_route') })])
+      + K.list([
+        ...photos.map((o) => K.row({ icon: CAMERA, label: T(app, 't_photo'), sub: photos.length > 1 ? name(o) : '', act: 'photo', d: { id: o.id }, hint: T(app, 't_photo') })),
+        K.row({ icon: ROUTE, label: T(app, 'ph_route'), act: 'route', hint: T(app, 'ph_route') }),
+      ])
       + list
       + K.list(stops, { header: T(app, 'ui_deliveries') })
       + K.list([K.row({ label: T(app, 'ui_abandon'), act: 'ask', d: { what: 'abandon' }, tone: 'danger', chev: false, hint: T(app, 'ui_abandon') })]);
@@ -101,6 +110,8 @@
       + `${stat(T(app, 'ui_streak'), `+${v.streakPct || 0}%`)}` + (v.rating ? stat(T(app, 'ui_rating'), `${(+v.rating).toFixed(1)} ★`) : '') + '</div>';
     const controls = [];
     if (!v.job) controls.push(K.row({ label: v.paused ? T(app, 'ui_resume') : T(app, 'ui_pause'), act: 'pause', chev: false, hint: v.paused ? T(app, 'ui_resume') : T(app, 'ui_pause') }));
+    if (v.payTo) controls.push(K.row({ label: T(app, 'ui_pay_into'), value: T(app, v.payTo === 'cash' ? 'ui_cash' : 'ui_bank'), act: 'payto', chev: false, hint: T(app, 'ui_pay_into') }));
+    if (v.canScooter) controls.push(K.row({ label: T(app, 'ui_new_scooter'), act: 'scooter', chev: false, hint: T(app, 'ui_new_scooter') }));
     if (v.history) controls.push(K.row({ icon: I.recent, label: T(app, 'ui_history'), act: 'history', hint: T(app, 'ui_history') }));
     controls.push(K.row({ label: T(app, 'ui_stop'), act: 'ask', d: { what: 'stop' }, tone: 'danger', chev: false, hint: T(app, 'ui_stop') }));
     return tiles + K.list(controls);
@@ -151,6 +162,24 @@
     s.busy = false;
   }
 
+  async function choosePay(app) {
+    const s = app.state, sending = !!s.pay;
+    if (!sending) s.paid = s.v.payTo;
+    s.pay = s.v.payTo = s.v.payTo === 'cash' ? 'bank' : 'cash';
+    app.render();
+    if (sending) return;
+    let sent;
+    do {
+      if (sent) await new Promise((r) => setTimeout(r, 350));
+      sent = s.pay;
+      try { await app.request('payto', { to: sent }); s.paid = sent; }
+      catch (e) { app.toast(e.reason || 'No answer'); break; }
+    } while (s.pay !== sent);
+    s.pay = null;
+    if (s.v) s.v.payTo = s.paid;
+    app.render();
+  }
+
   WhipPhone.module({
     id: 'courier', name: 'Courier', version: '1.0.0', order: 40, icon: GLYPH,
     css: `
@@ -183,7 +212,7 @@
 .cr-rank{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:15px;background:var(--fill);font-weight:700;font-variant-numeric:tabular-nums}
 .cr-rank.me{background:#16a34a;color:#fff}
 `,
-    state: () => ({ v: null, loaded: false, error: null, at: 0, page: null, hist: null, ask: null, busy: false, timer: null }),
+    state: () => ({ v: null, loaded: false, error: null, at: 0, page: null, hist: null, ask: null, busy: false, timer: null, pay: null, paid: null }),
 
     session(app) { app.state.loaded = false; app.state.v = null; load(app); },
     open(app) { load(app); tick(app); },
@@ -234,6 +263,9 @@
       accept(app, d) { const v = app.state.v; const id = (d && d.id) || (v && v.offer && v.offer.id); if (id) return call(app, 'accept', { id }); },
       decline(app, d) { const v = app.state.v; const id = (d && d.id) || (v && v.offer && v.offer.id); if (id) return call(app, 'decline', { id }); },
       pause(app) { return call(app, 'pause', {}); },
+      payto(app) { return choosePay(app); },
+      scooter(app) { return call(app, 'scooter', {}); },
+      photo(app, d) { return call(app, 'photo', { id: d.id }); },
       route(app) { return call(app, 'route', {}).then(() => app.toast(T(app, 'ph_route'))); },
       ask(app, d) { app.state.ask = d.what; },
       closeSheet(app) { app.state.ask = null; },

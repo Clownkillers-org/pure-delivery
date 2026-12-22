@@ -391,7 +391,9 @@ function Bridge.sameCharacter(src, s) return Bridge.identifier(src) == s.id end
 
 Bridge.log, Bridge.clockOn, Bridge.clockOff, Bridge.levelUp, Bridge.startSession = nothing, nothing, nothing, nothing, nothing
 Bridge.wearBag, Bridge.dropBag, Bridge.bagMissing = nothing, nothing, nothing
-Bridge.trackDeposit, Bridge.onOffDuty = nothing, nothing
+Bridge.trackDeposit, Bridge.onOffDuty, Bridge.takeEatsBag = nothing, nothing, nothing
+function Bridge.packBag(_, _, count) return count end
+function Bridge.giveEatsBag() return true end
 
 World = setmetatable({}, { __index = function() return nothing end })
 
@@ -414,19 +416,19 @@ local function refundDeposit(src, id, amount, online)
     Storage.addRefund(id, amount)
 end
 
-function Bridge.takeDeposit(src, s)
+function Bridge.takeDeposit(src, ride)
     local dep = Config.Deposit
     if dep.amount <= 0 or not Bridge.hasMoney() then return true end
     if Bridge.getMoney(src, dep.account) < dep.amount
         or not Bridge.removeMoney(src, dep.account, dep.amount, 'pure-delivery deposit') then
         return false, L('no_money', dep.amount, dep.account)
     end
-    s.deposit = dep.amount
+    ride.deposit = dep.amount
     return true
 end
 
-function Bridge.settleDeposit(src, s, refund, online)
-    if refund then refundDeposit(src, s.id, s.deposit, online) end
+function Bridge.settleDeposit(src, ride, held, refund, online)
+    if refund then refundDeposit(src, ride.id, held, online) end
 end
 
 function Bridge.payPendingRefund(src)
@@ -454,11 +456,15 @@ function Bridge.nextSpot(spot)
     return vec4(spot.x - math.sin(rad) * 2.5, spot.y + math.cos(rad) * 2.5, spot.z, spot.w)
 end
 
-function Bridge.spawnScooter(src, s, spot, model, plate)
-    if not spotClear(spot) then
-        spot = Bridge.nextSpot(spot)
-        if not spotClear(spot) then return false, 'spot blocked' end
+local function firstClear(spots)
+    for _, spot in ipairs(spots) do
+        if spotClear(spot) then return spot end
     end
+end
+
+function Bridge.spawnScooter(src, ride, spots, model, plate)
+    local spot = firstClear(spots)
+    if not spot then return false, 'spot blocked' end
     local V = Config.Vehicle
     local veh = CreateVehicleServerSetter(joaat(model), V.type or 'bike', spot.x, spot.y, spot.z, spot.w)
     local deadline = GetGameTimer() + 3000
@@ -474,21 +480,21 @@ function Bridge.spawnScooter(src, s, spot, model, plate)
         DeleteEntity(veh)
         return false, 'no keys'
     end
-    s.veh, s.netId, s.plate = veh, NetworkGetNetworkIdFromEntity(veh), plate
+    ride.veh, ride.netId, ride.plate = veh, NetworkGetNetworkIdFromEntity(veh), plate
     return true
 end
 
-function Bridge.scooter(s)
-    return s.veh and DoesEntityExist(s.veh) and s.veh or nil
+function Bridge.scooter(ride)
+    return ride.veh and DoesEntityExist(ride.veh) and ride.veh or nil
 end
 
-function Bridge.deleteScooter(s, src)
-    local veh = Bridge.scooter(s)
+function Bridge.deleteScooter(ride, src)
+    local veh = Bridge.scooter(ride)
     if veh then
-        if src and GetPlayerName(src) then Bridge.removeKeys(src, veh, s.plate) end
+        if src and GetPlayerName(src) then Bridge.removeKeys(src, veh, ride.plate) end
         DeleteEntity(veh)
     end
-    s.veh, s.netId, s.plate = nil, nil, nil
+    ride.veh, ride.netId, ride.plate = nil, nil, nil
 end
 
 function Bridge.init()

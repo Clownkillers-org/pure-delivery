@@ -55,48 +55,59 @@ function Bridge.addMoney(src, account, amount, reason)
     return r ~= false and r ~= nil
 end
 
-function Bridge.takeDeposit(src, s)
+function Bridge.takeDeposit(src, ride)
     local dep = Config.Deposit
     if dep.amount <= 0 then return true end
-    local holdId, why = Whip.core:HoldMoney(src, dep.amount, {
-        method = dep.account == 'cash' and 'cash' or 'bank', reason = 'Courier scooter deposit',
-    })
-    if not holdId then return false, why or L('no_money', dep.amount, dep.account) end
-    s.deposit, s.holdId = dep.amount, holdId
+    local parts = { { dep.account == 'cash' and 'cash' or 'bank', dep.amount } }
+    if dep.cashFirst then
+        local cash = math.min(dep.amount, math.floor(tonumber((Whip.core:GetSpendableCash(src))) or 0))
+        parts = { { 'cash', cash }, { 'bank', dep.amount - cash } }
+    end
+    local holds = {}
+    for _, part in ipairs(parts) do
+        local method, amount = part[1], part[2]
+        if amount > 0 then
+            local holdId, why = Whip.core:HoldMoney(src, amount, { method = method, reason = 'Courier scooter deposit' })
+            if not holdId then
+                for _, h in ipairs(holds) do Whip.core:SettleMoneyHold(h.id, 0) end
+                return false, why or L('no_money', amount, method)
+            end
+            holds[#holds + 1] = { id = holdId, amount = amount }
+        end
+    end
+    ride.deposit, ride.holds = dep.amount, holds
     return true
 end
 
-function Bridge.settleDeposit(src, s, refund)
-    local holdId, amount = s.holdId, s.deposit
+function Bridge.settleDeposit(src, ride, _, refund)
+    local holds = ride.holds
+    ride.holds = nil
     CreateThread(function()
-        if not Whip.core:SettleMoneyHold(holdId, refund and 0 or amount) then
-            print(('^3[pure-delivery] deposit hold of %s already settled^7'):format(GetPlayerName(src) or src))
+        for _, h in ipairs(holds) do
+            if not Whip.core:SettleMoneyHold(h.id, refund and 0 or h.amount) then
+                print(('^3[pure-delivery] deposit hold of %s already settled^7'):format(GetPlayerName(src) or src))
+            end
         end
     end)
 end
 
-function Bridge.trackDeposit(s, refundable)
-    if not s.holdId then return end
-    local keep = refundable and 0 or s.deposit
-    if keep ~= s.holdKeep then
-        s.holdKeep = keep
-        Whip.core:SpendMoneyHold(s.holdId, keep)
-    end
+function Bridge.trackDeposit(ride, refundable)
+    if not ride.holds or ride.refundable == refundable then return end
+    ride.refundable = refundable
+    for _, h in ipairs(ride.holds) do Whip.core:SpendMoneyHold(h.id, refundable and 0 or h.amount) end
 end
 
-function Bridge.spawnScooter(src, s, spot, model, plate)
-    local function spawn(at)
-        return Whip.core:SpawnTempVehicle(model, at, { forSource = src, plate = plate(), idleDespawn = false, locked = false })
-    end
-    local id, why = spawn(spot)
-    if not id and type(why) == 'string' and why:find('parked in that spot', 1, true) then
-        id, why = spawn(Bridge.nextSpot(spot))
+function Bridge.spawnScooter(src, ride, spots, model, plate)
+    local id, why
+    for _, spot in ipairs(spots) do
+        id, why = Whip.core:SpawnTempVehicle(model, spot, { forSource = src, plate = plate(), idleDespawn = false, locked = false })
+        if id or type(why) ~= 'string' or not why:find('parked in that spot', 1, true) then break end
     end
     if not id then return false, why end
-    s.vehicleId = id
-    Bridge.scooter(s)
+    ride.vehicleId = id
+    Bridge.scooter(ride)
     local v = Whip.core:GetVehicle(id)
-    s.netId = v and v.netId or (s.veh and NetworkGetNetworkIdFromEntity(s.veh)) or nil
+    ride.netId = v and v.netId or (ride.veh and NetworkGetNetworkIdFromEntity(ride.veh)) or nil
     local V = Config.Vehicle
     local col = V.colours
     if col and col.primary then
@@ -109,17 +120,17 @@ function Bridge.spawnScooter(src, s, spot, model, plate)
     return true
 end
 
-function Bridge.scooter(s)
-    if s.veh and s.veh ~= 0 and DoesEntityExist(s.veh) then return s.veh end
-    if not s.vehicleId then return nil end
-    local v = Whip.core:GetVehicle(s.vehicleId)
-    s.veh = v and v.spawned and v.entity or nil
-    return s.veh
+function Bridge.scooter(ride)
+    if ride.veh and ride.veh ~= 0 and DoesEntityExist(ride.veh) then return ride.veh end
+    if not ride.vehicleId then return nil end
+    local v = Whip.core:GetVehicle(ride.vehicleId)
+    ride.veh = v and v.spawned and v.entity or nil
+    return ride.veh
 end
 
-function Bridge.deleteScooter(s)
-    if s.vehicleId then Whip.core:DeleteVehicle(s.vehicleId) end
-    s.vehicleId, s.veh, s.netId = nil, nil, nil
+function Bridge.deleteScooter(ride)
+    if ride.vehicleId then Whip.core:DeleteVehicle(ride.vehicleId) end
+    ride.vehicleId, ride.veh, ride.netId = nil, nil, nil
 end
 
 function Bridge.canWork(src)
@@ -177,12 +188,12 @@ end
 
 function Bridge.itemCount(src, name) return tonumber((Whip.core:GetItemCount(src, name))) or 0 end
 
-function Bridge.removeItem(src, name, count)
-    return Whip.core:RemoveItem(src, name, count, ANY_METADATA, { reason = 'Market order handed over' }) and true or false
+function Bridge.removeItem(src, name, count, reason)
+    return Whip.core:RemoveItem(src, name, count, ANY_METADATA, { reason = reason }) and true or false
 end
 
-function Bridge.addItem(src, name, count)
-    return Whip.core:AddItem(src, name, count, ANY_METADATA, { reason = 'Market order not handed over' }) and true or false
+function Bridge.addItem(src, name, count, reason, noDrop)
+    return Whip.core:AddItem(src, name, count, ANY_METADATA, { reason = reason, noDrop = noDrop }) and true or false
 end
 
 function Bridge.itemLabel(name)
@@ -252,6 +263,7 @@ local function registerItems()
             image = '@whip_media_props/img/props/h4_prop_h4_box_delivery_01a.webp',
         })
     end
+    Bridge.registerParcels()
 end
 
 function Bridge.init()

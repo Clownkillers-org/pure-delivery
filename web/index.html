@@ -23,6 +23,7 @@
       <button class="x" id="bClose" type="button"><svg><use href="#i-x"/></svg></button>
     </header>
     <div class="tiles" id="bStats"></div>
+    <div class="choice" id="bPay" hidden><span class="eyebrow" id="bPayLabel"></span><nav class="seg seg-2" id="bPaySeg"></nav></div>
     <section class="hist" id="bHist" hidden></section>
     <section class="sec">
       <span class="eyebrow" id="bSection"></span>
@@ -75,6 +76,16 @@
     </section>
     <div class="prompt" id="prompt" hidden><span class="kbd" id="prKey"></span><span id="prLabel"></span></div>
   </div>
+
+  <!-- the viewfinder of a box-and-photo delivery -->
+  <div class="finder" id="finder" hidden>
+    <i></i><i></i><i></i><i></i>
+    <div class="f-keys">
+      <span class="o-key pri"><span class="kbd">LMB</span><span id="fShoot"></span></span>
+      <span class="o-key"><span class="kbd">Esc</span><span id="fCancel"></span></span>
+    </div>
+  </div>
+  <div class="flash" id="flash" hidden></div>
 
   <!-- the location editor (admins) -->
   <section class="admin card" id="admin" hidden>

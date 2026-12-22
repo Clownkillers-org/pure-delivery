@@ -46,6 +46,12 @@ local function newCam(shot)
     return cam
 end
 
+function Cinema.look(from, to)
+    local d = to - from
+    local pitch = math.deg(math.atan(d.z, math.sqrt(d.x * d.x + d.y * d.y)))
+    return vector3(pitch, 0.0, GetHeadingFromVector_2d(d.x, d.y))
+end
+
 function Cinema.start()
     blocking = true
     CreateThread(function()

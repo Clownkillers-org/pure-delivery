@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var app = document.getElementById('app');
-  var v = null, at = 0, page = 'home', hist = null, ask = null, busy = false, timer = null, toastTimer = null;
+  var v = null, at = 0, page = 'home', hist = null, ask = null, busy = false, timer = null, toastTimer = null, pay = null, paid = null;
 
   function T(k, fb) { return (v && v.t && v.t[k]) || fb || k; }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -24,6 +24,7 @@
 
   function take(state) {
     if (!state || typeof state !== 'object' || !('onDuty' in state)) return;
+    if (pay) state.payTo = pay;
     v = state; at = Date.now();
     tick(); render();
   }
@@ -56,7 +57,7 @@
   function row(o) {
     var tagName = o.act ? 'button' : 'div';
     return '<' + tagName + ' class="row' + (o.act ? ' act' : '') + (o.danger ? ' danger' : '') + '"' + (o.act ? ' type="button" data-act="' + o.act + '"' : '')
-      + (o.what ? ' data-what="' + o.what + '"' : '') + '>'
+      + (o.what ? ' data-what="' + esc(o.what) + '"' : '') + '>'
       + (o.lead || '') + '<div class="main"><span>' + (o.html ? o.label : esc(o.label)) + '</span>'
       + (o.sub ? '<small>' + esc(o.sub) + '</small>' : '') + '</div>'
       + (o.value != null ? '<span class="val">' + (o.html ? o.value : esc(o.value)) + '</span>' : '')
@@ -91,12 +92,17 @@
     if (market && j.phase === 'shop') step = fmt(T('ph_shop'), j.market.store);
     else if (j.phase === 'pickup') step = fmt(T('ph_pickup'), j.restLabel || '');
     else step = T('ph_deliver');
-    var stops = j.orders.map(function (o, i) {
-      return row({ label: esc(o.label || T('door_fallback') + ' ' + (i + 1)), sub: o.items || km(o.meters), html: true,
+    function name(o) { return o.label || T('door_fallback') + ' ' + (j.orders.indexOf(o) + 1); }
+    var photos = j.orders.filter(function (o) { return o.placed && !o.delivered; });
+    if (photos.length) step = fmt(T('h_photo'), name(photos[0]));
+    var stops = j.orders.map(function (o) {
+      return row({ label: esc(name(o)), sub: o.items || km(o.meters), html: true,
         value: o.delivered ? '<span class="tag done">' + esc(T('ui_tag_done')) + '</span>' : esc(money(o.payMin) + '+') });
     });
     return hero(T('ph_order'), market ? j.market.store : (j.restLabel || ''), mmss(left), step, '')
-      + group('', [row({ label: T('ph_route'), act: 'route' })])
+      + group('', photos.map(function (o) {
+        return row({ label: T('t_photo'), sub: photos.length > 1 ? name(o) : '', act: 'photo', what: o.id });
+      }).concat(row({ label: T('ph_route'), act: 'route' })))
       + (market ? group(T('ph_list'), lines(j.market), fmt(T('ph_refund'), j.market.estimate || 0)) : '')
       + group(T('ui_deliveries'), stops)
       + group('', [row({ label: T('ui_abandon'), act: 'ask', what: 'abandon', danger: true, chev: false })]);
@@ -112,6 +118,8 @@
       + tile(T('ui_streak'), '+' + (v.streakPct || 0) + '%') + (v.rating ? tile(T('ui_rating'), (+v.rating).toFixed(1) + ' ★') : '') + '</div>';
     var rows = [];
     if (!v.job) rows.push(row({ label: v.paused ? T('ui_resume') : T('ui_pause'), act: 'pause', chev: false }));
+    if (v.payTo) rows.push(row({ label: T('ui_pay_into'), value: T(v.payTo === 'cash' ? 'ui_cash' : 'ui_bank'), act: 'payto', chev: false }));
+    if (v.canScooter) rows.push(row({ label: T('ui_new_scooter'), act: 'scooter', chev: false }));
     if (v.history) rows.push(row({ label: T('ui_history'), act: 'history' }));
     rows.push(row({ label: T('ui_stop'), act: 'ask', what: 'stop', danger: true, chev: false }));
     return work + tiles + group('', rows);
@@ -166,10 +174,35 @@
     app.scrollTop = keep;
   }
 
+  function choosePay() {
+    var sending = !!pay;
+    if (!sending) paid = v.payTo;
+    pay = v.payTo = v.payTo === 'cash' ? 'bank' : 'cash';
+    render();
+    if (!sending) sendPay();
+  }
+  function sendPay() {
+    var sent = pay;
+    function settle() {
+      pay = null;
+      if (v) v.payTo = paid;
+      render();
+    }
+    PurePhone.request('payto', { to: sent }).then(function (r) {
+      if (!r || r.error) { toast(r && r.error || T('no_answer', 'No answer')); return settle(); }
+      paid = sent;
+      if (pay === sent) return settle();
+      setTimeout(sendPay, 350);
+    }, function () { toast(T('no_answer', 'No answer')); settle(); });
+  }
+
   var ACTS = {
     accept: function () { if (v && v.offer) call('accept', { id: v.offer.id }); },
     decline: function () { if (v && v.offer) call('decline', { id: v.offer.id }); },
     pause: function () { call('pause'); },
+    payto: choosePay,
+    scooter: function () { call('scooter'); },
+    photo: function (el) { call('photo', { id: el.getAttribute('data-what') }); },
     route: function () { call('route').then(function (r) { if (r === true) toast(T('ph_route')); }); },
     ask: function (el) { ask = el.getAttribute('data-what'); render(); },
     closeSheet: function () { ask = null; render(); },

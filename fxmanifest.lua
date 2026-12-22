@@ -5,7 +5,7 @@ lua54 'yes'
 name 'pure-delivery'
 author 'fozen'
 description 'Pure Delivery by PureFX: a food and market courier job with order offers, batched orders, shopping-list orders, a Courier phone app and an in-game places editor. Works on WHIP, Qbox, QBCore, ESX, ox_core or standalone.'
-version '1.1.0'
+version '1.2.0'
 website 'https://purefx.dev'
 
 -- Read by WHIP only; they do nothing on other frameworks.
@@ -27,6 +27,7 @@ client_scripts {
     'bridge/client.lua',
     'whip/client.lua',
     'client/dutybag.lua',
+    'client/dropoff.lua',
     'client/admin.lua',
     'client/main.lua',
     'client/phone.lua',
@@ -36,6 +37,7 @@ server_scripts {
     'server/rpc.lua',
     'bridge/server.lua',
     'whip/server.lua',
+    'whip/eatsbag.lua',
     'server/storage.lua',
     'server/settings.lua',
     'server/market.lua',
@@ -45,6 +47,8 @@ server_scripts {
     'server/routes.lua',
     'server/history.lua',
     'server/integrations.lua',
+    'server/scooter.lua',
+    'server/parcels.lua',
     'whip/world.lua',
     'server/phone.lua',
     'server/main.lua',

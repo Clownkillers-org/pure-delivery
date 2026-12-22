@@ -56,11 +56,14 @@ Config.WhipJob = { key = 'courier', name = 'Courier', icon = 'bag', autoHire = t
 -- Accounts are 'cash' or 'bank' (ESX 'money' is cash). Without a framework no money moves: set the deposit to 0 or
 -- wire money in bridge/server.lua.
 Config.PayAccount = 'bank'
+Config.PayChoice = true       -- couriers pick bank or cash themselves (panel, phone app); PayAccount is where they start.
+                              -- false: every delivery pays into PayAccount
 
 -- The lent scooter's deposit. On WHIP it is HELD (a money hold): a crash or restart gives it back on its own.
 Config.Deposit = {
     amount = 50,
     account = 'bank',
+    cashFirst = false,                   -- WHIP only: take cash first and the rest from the bank (account is ignored)
     refundMinHealth = 500.0,             -- average of body + engine health (0-1000) needed for the refund
     returnRadius = 40.0,                 -- bring the scooter this close to the job center or a restaurant
 }
@@ -91,6 +94,23 @@ Config.JobCenter = {
     radius = 6.0,                        -- metres from the clerk to sign on (checked by the server)
     blip = { enabled = true, sprite = 478, colour = 0, scale = 0.8 },
 }
+
+-- Scooter bays: at each one a courier puts the lent scooter away (deposit back) or takes another one during the shift.
+-- The scooter spot above is always the first bay. spots = more bays (feet, heading) where a scooter also appears when the
+-- first is taken; they belong to the default hub and are left out once an admin moves the scooter spot.
+Config.ScooterBays = {
+    enabled = true,
+    radius = 5.0,                        -- metres from a bay the scooter must stand to be put away (3-15)
+    spots = {
+        vec4(-557.56, -929.63, 23.86, 86.61),
+        vec4(-556.88, -933.40, 23.85, 93.38),
+        vec4(-556.40, -937.76, 23.85, 87.28),
+    },
+}
+
+-- Keep the lent scooter after signing off. The deposit stays with the hub until the scooter is put away at a bay, or is
+-- collected: farther than `radius` metres from it for `seconds` (example: 30 m for 120 s).
+Config.KeepScooter = { enabled = false, radius = 30.0, seconds = 120 }
 
 -- Offers ----------------------------------------------------------------------------------------------------
 -- While on duty and free, the server sends an order offer at a random moment. Accept it (key or panel) and the
@@ -327,6 +347,19 @@ Config.FrontRadius = 6.0                 -- metres from a restaurant's clerk to 
 Config.DoorRadius = 3.5                  -- metres from the customer's door to hand over
 Config.BagProp = 'prop_food_bag1'        -- paper bag in hand while delivering on foot
 
+-- Box and photo: the courier puts a box down at the door and takes a photo of it, instead of handing the bag to the
+-- customer. Always on foot, so there is no kerbside hand-off while this is on. prop = the box's model.
+Config.DropOff = { enabled = false, prop = 'prop_cs_cardbox_01' }
+
+-- Package item: every collected order puts one of `item` in the inventory and the door takes it back (not for market
+-- orders). Add the item to your inventory first (README); while it is missing, couriers get no item and orders still
+-- work. WHIP: the item is made by this resource. Use an item that serves nothing else: leftovers are taken at sign-on.
+Config.Package = { enabled = false, item = 'delivery_package' }
+
+-- WHIP only: an Eats bag item handed out at sign-on and taken back at sign-off. Packages go into it first.
+-- slots = packages it holds (1-20), prop = its model on the ground. Needs Config.Package.enabled.
+Config.EatsItem = { enabled = false, item = 'pure-delivery_eats', slots = 8, prop = 'prop_cs_heist_bag_02' }
+
 -- Leave the lent scooter: dead, or farther than radius for seconds = the shift ends (no refund).
 Config.Abandon = { radius = 150.0, seconds = 300 }
 
@@ -455,6 +488,7 @@ Config.Hooks = {
 -- These replace the values above when the server runs WHIP: ['Path.To.Value'] = value.
 Config.OnWhip = {
     ['Food.thermalItem'] = 'pure-delivery_thermal_bag', -- item key; this resource registers it
+    ['Package.item'] = 'pure-delivery_package',         -- item key; this resource registers it
     ['PlayerRestaurants.requireOnDuty'] = true,         -- restaurant staff must be clocked on to post
     ['Phone.enabled'] = true,                           -- offers as phone notifications with Accept / Decline
     ['Market.exclude'] = {},                            -- item keys never put on a list, e.g. { food = true }

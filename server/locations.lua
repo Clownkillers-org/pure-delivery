@@ -62,6 +62,7 @@ local function snapshot()
 end
 
 local defaults = snapshot()
+local hubScooter = Config.JobCenter.scooter
 local defaultIds = {}
 for _, r in ipairs(Config.Restaurants) do defaultIds[r.id] = true end
 
@@ -105,12 +106,21 @@ local function apply(data)
     end
 end
 
+function Locations.bays()
+    local at = Config.JobCenter.scooter
+    local list = { at }
+    if #(at.xyz - hubScooter.xyz) < 0.5 then
+        for _, spot in ipairs(Config.ScooterBays.spots or {}) do list[#list + 1] = v4(spot) end
+    end
+    return list
+end
+
 function Locations.public()
     local rests = {}
     for i, r in ipairs(Config.Restaurants) do
         rests[i] = { id = r.id, label = r.label, front = r.front, removed = r.removed, deleted = r.deleted, blip = r.blip, job = r.job }
     end
-    return { restaurants = rests, jobCenter = { ped = Config.JobCenter.ped, scooter = Config.JobCenter.scooter } }
+    return { restaurants = rests, jobCenter = { ped = Config.JobCenter.ped, scooter = Config.JobCenter.scooter, bays = Locations.bays() } }
 end
 
 function Locations.broadcast()

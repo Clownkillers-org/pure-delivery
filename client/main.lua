@@ -1,6 +1,6 @@
 local RES = GetCurrentResourceName()
 local state = {}
-local scooterNet
+local scooterNet, loanNet
 local scooterBlip
 local surgeBlips, surgeKey = {}, ''
 local clerks = {}
@@ -18,6 +18,7 @@ local offerUntil = 0
 local handing = false
 local wasOnDuty = false
 local actPending
+local payWant
 local nextOrderId
 
 local function ped() return PlayerPedId() end
@@ -111,6 +112,10 @@ end
 local function acceptKey() return keyLabel('pure_delivery_accept', Config.Offers.acceptKey) end
 local function declineKey() return keyLabel('pure_delivery_decline', Config.Offers.declineKey) end
 
+local function deliverStep(o)
+    return L(o and o.placed and 'h_photo' or 'h_deliver', doorLabel(o))
+end
+
 local function hudView()
     if not state.onDuty then return nil end
     local j = job()
@@ -123,7 +128,7 @@ local function hudView()
     elseif isMarket(j) then
         local m = j.market
         view.sub = L('h_market')
-        view.step = j.phase == 'shop' and L('h_go_market', m.store) or L('h_deliver', doorLabel(j.orders[1]))
+        view.step = j.phase == 'shop' and L('h_go_market', m.store) or deliverStep(j.orders[1])
         view.stops = {}
         for i, l in ipairs(m.lines) do
             local have = math.min(marketHave[l.name] or 0, l.qty)
@@ -145,7 +150,7 @@ local function hudView()
                     view.stops[i] = { n = i, text = doorLabel(o), state = o.delivered and 'done' or (o.id == nextOrderId and 'next' or '') }
                 end
             end
-            view.step = nextO and nextO.away and L('h_away') or L('h_deliver', doorLabel(nextO))
+            view.step = nextO and nextO.away and not nextO.placed and L('h_away') or deliverStep(nextO)
             if j.elapsed then view.timer = { label = L('h_time'), elapsed = j.elapsed + since(), par = j.parS } end
             if j.warmS and j.elapsed then
                 view.food = { label = L('h_food'), warmS = j.warmS, elapsed = j.elapsed + since(),
@@ -330,7 +335,7 @@ end
 
 local function watchScooter(netId)
     CreateThread(function()
-        while state.onDuty and scooterNet == netId do
+        while scooterNet == netId do
             local veh = NetworkDoesNetworkIdExist(netId) and NetToVeh(netId) or 0
             if veh ~= 0 and DoesEntityExist(veh) then
                 if GetVehiclePedIsIn(ped(), false) == veh then
@@ -350,8 +355,14 @@ local function watchScooter(netId)
             end
             Wait(1000)
         end
-        clearScooterBlip()
     end)
+end
+
+local function followScooter(netId)
+    if IsWhip or netId == scooterNet then return end
+    scooterNet = netId
+    clearScooterBlip()
+    if netId then watchScooter(netId) end
 end
 
 local function removeBag()
@@ -376,7 +387,7 @@ local function watchBag()
     if bagThread then return end
     bagThread = true
     CreateThread(function()
-        while job() and job().phase == 'deliver' and not (IsWhip and isMarket(job())) do
+        while job() and job().phase == 'deliver' and not Config.DropOff.enabled and not (IsWhip and isMarket(job())) do
             if inVehicle() then removeBag() else attachBag() end
             Wait(500)
         end
@@ -395,6 +406,7 @@ local function removeDoor(id, fade)
     doors[id] = nil
     if not IsWhip then Bridge.removeZoneTarget('pd_door_' .. id) end
     if d.point then d.point.remove() end
+    Dropoff.remove(id, fade)
     local p = d.ped
     if not p or not DoesEntityExist(p) then return end
     if not fade then return deletePed(p) end
@@ -434,22 +446,52 @@ end
 
 local function kerbside()
     local CU = Config.Customers
-    return CU and CU.enabled and CU.kerbside
+    return CU and CU.enabled and CU.kerbside and not Config.DropOff.enabled
+end
+
+local function dropOff(id)
+    local o = jobOrder(id)
+    if handing or not o or not o.door or o.delivered then return end
+    if inVehicle() then return notify(L('photo_on_foot'), 'error') end
+    handing = true
+    if not o.placed then
+        if act('place', id) then Dropoff.place(id, o.door) end
+    elseif Dropoff.shoot(id, o.door, function() local now = jobOrder(id) return now ~= nil and not now.delivered end) then
+        act('photo', id)
+    end
+    handing = false
+end
+
+RegisterNetEvent('pure-delivery:client:dropoff', function(id)
+    if GetResourceState('pure-phone') == 'started' and exports['pure-phone']:isOpen() then exports['pure-phone']:close() end
+    dropOff(id)
+end)
+
+local function canHand(id)
+    local j, o = job(), jobOrder(id)
+    local open = j ~= nil and (j.phase == 'deliver' or (isMarket(j) and j.phase == 'shop'))
+    if handing or not open or not o or o.delivered then return false end
+    if inVehicle() then return kerbside() and not o.away end
+    return #(GetEntityCoords(ped()) - vec3(o.door.x, o.door.y, o.door.z)) <= 3.0
+end
+
+local function dropOption(id, name, icon, label, placed)
+    return {
+        name = name, icon = icon, label = label, distance = 2.0,
+        canInteract = function()
+            return Config.DropOff.enabled and canHand(id) and (jobOrder(id).placed == true) == placed
+        end,
+        onSelect = function() dropOff(id) end,
+    }
 end
 
 local function deliverOptions(id)
     local o0 = jobOrder(id)
-    return { {
+    return { dropOption(id, 'pd_place', 'fa-solid fa-box', L('t_place'), false),
+        dropOption(id, 'pd_photo', 'fa-solid fa-camera', L('t_photo'), true), {
         name = 'pd_deliver', icon = 'fa-solid fa-bag-shopping', label = o0 and o0.away and L('t_leave') or L('t_deliver'),
         distance = kerbside() and 7.0 or 2.0,
-        canInteract = function()
-            local j, o = job(), jobOrder(id)
-            local open = j ~= nil and (j.phase == 'deliver' or (isMarket(j) and j.phase == 'shop'))
-            local fromCar = inVehicle()
-            if fromCar and not (kerbside() and o and not o.away) then return false end
-            if not fromCar and o and #(GetEntityCoords(ped()) - vec3(o.door.x, o.door.y, o.door.z)) > 3.0 then return false end
-            return not handing and open and o ~= nil and not o.delivered
-        end,
+        canInteract = function() return not Config.DropOff.enabled and canHand(id) end,
         onSelect = function()
             if handing then return end
             handing = true
@@ -484,7 +526,7 @@ end
 
 local function spawnCustomer(id)
     local d = doors[id]
-    if not d or d.ped then return end
+    if not d or d.ped or Config.DropOff.enabled then return end
     local o = jobOrder(id)
     if o and o.away then return end
     local model = loadModel(Config.CustomerModels[math.random(#Config.CustomerModels)])
@@ -614,10 +656,8 @@ local function clearJob()
     removeAllDoors(false)
     removeBag()
     awayLeft = nil
-    scooterNet = nil
     nextOrderId = nil
     clearSurgeBlips()
-    clearScooterBlip()
 end
 
 local function pickNext(j)
@@ -674,6 +714,7 @@ local function applyState(newState)
     state.receivedAt = GetGameTimer()
     if not state.onDuty then
         clearJob()
+        followScooter(loanNet)
         refreshHud()
         refreshOffer()
         if wasOnDuty then DutyBag.restore() end
@@ -684,11 +725,9 @@ local function applyState(newState)
     wasOnDuty = true
 
     setSurgeBlips()
-    if not IsWhip and state.netId and state.netId ~= scooterNet then
-        scooterNet = state.netId
-        prepareScooter(state.netId)
-        watchScooter(state.netId)
-    end
+    if not IsWhip and state.netId and state.netId ~= scooterNet then prepareScooter(state.netId) end
+    loanNet = nil
+    followScooter(state.netId)
 
     local j = job()
     if not actPending then
@@ -737,7 +776,8 @@ end
 
 local ACT_SOUNDS = {
     clockOn = 'signon', clockOff = 'signoff', accept = 'accept', decline = 'decline', abandon = 'fail',
-    pickup = 'pickup', marketReady = 'pickup', deliver = 'paid',
+    pickup = 'pickup', marketReady = 'pickup', deliver = 'paid', photo = 'paid', place = 'pickup',
+    newScooter = 'pickup', bay = 'pickup',
 }
 
 function act(name, ...)
@@ -754,7 +794,7 @@ function act(name, ...)
         local s = ACT_SOUNDS[name]
         if name == 'pause' then s = state.paused and 'pause' or 'resume' end
         if s then sound(s) end
-    elseif r and r.err and (name == 'handover' or name == 'deliver') then
+    elseif r and r.err and (name == 'handover' or name == 'deliver' or name == 'photo') then
         sound('fail')
     end
     return r and r.ok
@@ -838,6 +878,13 @@ local function boardView()
         end
         view.actions[1] = { id = 'clockOff', label = L('ui_stop') }
         view.actions[2] = { id = 'pause', label = state.paused and L('ui_resume') or L('ui_pause'), main = state.paused == true }
+    end
+    if state.canScooter and boardContext == 'center' then
+        view.actions[#view.actions + 1] = { id = 'newScooter', label = L('ui_new_scooter') }
+    end
+    if state.payTo then
+        view.payTo = { label = L('ui_pay_into'), value = payWant or state.payTo,
+            options = { { id = 'bank', label = L('ui_bank') }, { id = 'cash', label = L('ui_cash') } } }
     end
     return view
 end
@@ -930,12 +977,6 @@ RegisterNetEvent('pure-delivery:client:waypoint', function(x, y)
     if type(x) == 'number' and type(y) == 'number' then SetNewWaypoint(x + 0.0, y + 0.0) end
 end)
 
-local function lookRot(from, to)
-    local d = to - from
-    local pitch = math.deg(math.atan(d.z, math.sqrt(d.x * d.x + d.y * d.y)))
-    return vector3(pitch, 0.0, GetHeadingFromVector_2d(d.x, d.y))
-end
-
 local function rideOut(netId)
     if not Config.Vehicle.intro or not netId then return end
     local deadline = GetGameTimer() + 4000
@@ -951,7 +992,7 @@ local function rideOut(netId)
         local start = GetEntityCoords(p)
         local cam = GetOffsetFromEntityInWorldCoords(p, 1.4, 2.8, 0.5)
         TaskGoStraightToCoord(p, vpos.x, vpos.y, vpos.z, 1.0, 8000, GetHeadingFromVector_2d(vpos.x - start.x, vpos.y - start.y), 0.5)
-        Cinema.still(cam, lookRot(cam, start + vector3(0.0, 0.0, 0.3)), 45.0)
+        Cinema.still(cam, Cinema.look(cam, start + vector3(0.0, 0.0, 0.3)), 45.0)
         Wait(1800)
         DoScreenFadeOut(350)
         local fadeBy = GetGameTimer() + 2000
@@ -966,7 +1007,7 @@ local function rideOut(netId)
     local target = vpos + vector3(0.0, 0.0, 0.5)
     local a = GetOffsetFromEntityInWorldCoords(veh, 3.2, 3.4, 1.1)
     local b = GetOffsetFromEntityInWorldCoords(veh, 1.9, 2.3, 0.7)
-    Cinema.path({ pos = a, rot = lookRot(a, target), fov = 42.0 }, { pos = b, rot = lookRot(b, target), fov = 36.0 }, 5000)
+    Cinema.path({ pos = a, rot = Cinema.look(a, target), fov = 42.0 }, { pos = b, rot = Cinema.look(b, target), fov = 36.0 }, 5000)
     if IsScreenFadedOut() then DoScreenFadeIn(400) end
     TaskEnterVehicle(p, veh, 8000, -1, 1.0, 1, 0)
     local untilAt = GetGameTimer() + 8000
@@ -975,6 +1016,19 @@ local function rideOut(netId)
     Cinema.stop()
     Screen.cover('intro', false)
     if IsScreenFadedOut() then DoScreenFadeIn(300) end
+end
+
+local function choosePay(account)
+    local sending = payWant ~= nil
+    payWant = account
+    if sending then return end
+    local sent
+    repeat
+        if sent then Wait(300) end
+        sent = payWant
+        act('payTo', sent)
+    until payWant == sent
+    payWant = nil
 end
 
 RegisterNUICallback('action', function(data, cb)
@@ -991,10 +1045,11 @@ RegisterNUICallback('action', function(data, cb)
     end
     if id == 'back' then historyOpen = false renderBoard() return end
     if id == 'clockOnScooter' then
+        local kept = loanNet
         if act('clockOn', 'scooter') then
             closeBoard()
             CreateThread(function()
-                rideOut(state.netId)
+                if state.netId ~= kept then rideOut(state.netId) end
                 maybeTutorial()
             end)
             return
@@ -1013,6 +1068,10 @@ RegisterNUICallback('action', function(data, cb)
         act('pause')
     elseif id == 'abandon' then
         act('abandon')
+    elseif id == 'payTo' then
+        choosePay(data.account)
+    elseif id == 'newScooter' then
+        if act('newScooter') then closeBoard() return end
     end
     renderBoard()
 end)
@@ -1182,20 +1241,49 @@ local function buildRestaurants()
     end
 end
 
+local bays, bayCount = {}, 0
+
+local function bayOption(i, name, icon, label, open)
+    return {
+        name = name, icon = icon, label = label, distance = 2.5, canInteract = open,
+        onSelect = function() act('bay', i) end,
+    }
+end
+
+local function buildBays()
+    if IsWhip then return end
+    for i = 1, bayCount do Bridge.removeZoneTarget('pd_bay_' .. i) end
+    bayCount = Config.ScooterBays.enabled and #bays or 0
+    for i = 1, bayCount do
+        Bridge.addZoneTarget('pd_bay_' .. i, vec3(bays[i].x, bays[i].y, bays[i].z), 1.5, {
+            bayOption(i, 'pd_bay_store', 'fa-solid fa-square-parking', L('t_bay_store'), function()
+                return scooterNet ~= nil and not state.canScooter
+            end),
+            bayOption(i, 'pd_bay_take', 'fa-solid fa-motorcycle', L('t_bay_take'), function() return state.canScooter == true end),
+        })
+    end
+end
+
+local function buildPlaces()
+    buildRestaurants()
+    buildCenter()
+    buildBays()
+end
+
 local function takeLocations(data)
     if type(data) ~= 'table' or type(data.restaurants) ~= 'table' then return false end
     Config.Restaurants = data.restaurants
     if type(data.jobCenter) == 'table' and data.jobCenter.ped then
         Config.JobCenter.ped = data.jobCenter.ped
         Config.JobCenter.scooter = data.jobCenter.scooter or Config.JobCenter.scooter
+        bays = data.jobCenter.bays or {}
     end
     return true
 end
 
 RegisterNetEvent('pure-delivery:client:locations', function(data)
     if not takeLocations(data) then return end
-    buildRestaurants()
-    buildCenter()
+    buildPlaces()
     if state.onDuty and job() then
         markerKey = nil
         local receivedAt = state.receivedAt
@@ -1221,7 +1309,9 @@ end)
 local function ended(byServer)
     if byServer and state.onDuty and actPending ~= 'clockOff' then sound('fail') end
     state = {}
+    if not byServer then loanNet = nil end
     clearJob()
+    followScooter(loanNet)
     if boardOpen then closeBoard() end
     refreshHud()
     refreshOffer()
@@ -1230,6 +1320,11 @@ local function ended(byServer)
 end
 
 RegisterNetEvent('pure-delivery:client:ended', function() ended(true) end)
+
+RegisterNetEvent('pure-delivery:client:loan', function(netId)
+    loanNet = netId or nil
+    if not state.onDuty then followScooter(loanNet) end
+end)
 
 RegisterNetEvent('pure-delivery:client:summary', function(d)
     if type(d) ~= 'table' then return end
@@ -1293,8 +1388,7 @@ else
     AddStateBagChangeHandler('pure-delivery:settings', 'global', function(_, _, value)
         applySettings(value)
         center.at = nil
-        buildRestaurants()
-        buildCenter()
+        buildPlaces()
         refreshHud()
         renderBoard()
     end)
@@ -1302,8 +1396,7 @@ end
 
 local function refresh()
     takeLocations(RPC.await('locations'))
-    buildRestaurants()
-    buildCenter()
+    buildPlaces()
     local st = RPC.await('state')
     if type(st) == 'table' and st.onDuty then applyState(st) end
 end
@@ -1317,7 +1410,7 @@ CreateThread(function()
     end
     TriggerEvent('chat:addSuggestion', '/' .. Config.Commands.panel, L('panel_help'))
     TriggerEvent('chat:addSuggestion', '/' .. Config.Commands.sounds, L('sounds_help'))
-    Bridge.onLogout(function() if state.onDuty then ended() end end)
+    Bridge.onLogout(function() if state.onDuty or loanNet then ended() end end)
     Bridge.onLogin(function()
         DutyBag.repair()
         if IsWhip then CreateThread(refresh) end
@@ -1329,6 +1422,8 @@ end)
 AddEventHandler('onResourceStop', function(name)
     if name ~= RES then return end
     clearJob()
+    clearScooterBlip()
+    Dropoff.stop()
     for i, p in pairs(clerks) do
         deletePed(p)
         clerks[i] = nil

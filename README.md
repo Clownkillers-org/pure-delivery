@@ -22,7 +22,7 @@ Works on **WHIP, Qbox, QBCore, ESX, ox_core** or **no framework at all**. Nothin
 server already runs, and its own parts for the rest.
 
 > [!NOTE]
-> Version 1.1.0 was tested outside the game with a full shift on three fake servers (no framework, QBCore and WHIP).
+> Version 1.2.0 was tested outside the game with full shifts on three fake servers (no framework, QBCore and WHIP).
 > It has not been tried in game on every framework yet. Tell us on Discord if something is off.
 
 Players sign on at the Courier Hub, take a lent scooter or their own vehicle, and get order offers on screen. They
@@ -47,6 +47,9 @@ accept with a key, collect the bag at the restaurant and hand it over at the cus
 - **Player restaurants:** give a restaurant a job. Its staff post orders and the business gets a cut.
 - **Courier phone app** on whip_phone and pure-phone, and offer notifications on six more phones.
 - **The green courier bag** on the back while on duty. It ships inside the resource.
+- **Scooter bays:** put the scooter away at the hub, or take another one during the shift.
+- **Bank or cash:** couriers choose where their pay goes.
+- **Off until you switch it on:** box and photo deliveries, a package item, keeping the scooter after the shift.
 - **Everything is set in game:** places with `/deliveryadmin`, settings on its Settings page (on WHIP in `/whip`).
 - **The server decides everything.** A player's game never sends a price, a time or a distance that counts.
 
@@ -137,6 +140,32 @@ Everything is found by itself. You can force one in the settings or in `config.l
 
 Market orders need an inventory. With ox_inventory they use the `General` shop.
 
+## The package item
+
+With `Config.Package.enabled` every collected order puts an item in the courier's inventory, and the door takes it back.
+On WHIP the item is made for you. On the others, add it to your inventory first. While it is missing, orders still work
+and the console says so once. Use an item that serves nothing else: leftovers are removed at sign-on.
+
+**ox_inventory** (`data/items.lua`):
+
+```lua
+['delivery_package'] = { label = 'Delivery package', weight = 500, stack = true, close = true },
+```
+
+**QBCore** (`qb-core/shared/items.lua`):
+
+```lua
+delivery_package = { name = 'delivery_package', label = 'Delivery package', weight = 500, type = 'item', image = 'delivery_package.png', unique = false, useable = false, shouldClose = false, description = 'An order on its way to a customer.' },
+```
+
+**ESX** without ox_inventory:
+
+```sql
+INSERT INTO items (name, label, weight) VALUES ('delivery_package', 'Delivery package', 1);
+```
+
+On WHIP, `Config.EatsItem.enabled` adds an Eats bag at sign-on; the packages go into it.
+
 ## The courier bag
 
 It is a small clothing pack (`pure_delivery`, bags slot), one bag for male and one for female characters.
@@ -173,6 +202,7 @@ exports['pure-delivery']:PostOrder(src, 'burgershot', '2x Burger, Cola')
 ## Credits and license
 
 - By fozen, [PureFX](https://purefx.dev).
+- The options of 1.2.0 are based on ideas by Vitorh295 ([Clownkillers-org](https://github.com/Clownkillers-org/pure-delivery)).
 - **The courier bag's 3D model:** original author unknown. If it is yours, tell us and we will credit you or remove it.
 - Font: Poppins (SIL Open Font License, `web/fonts/OFL.txt`).
 

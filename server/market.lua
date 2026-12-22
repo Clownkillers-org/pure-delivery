@@ -142,8 +142,8 @@ end
 function Market.take(src, lines)
     local taken = {}
     for _, line in ipairs(lines) do
-        if not Bridge.removeItem(src, line.name, line.qty) then
-            for _, t in ipairs(taken) do Bridge.addItem(src, t.name, t.qty) end
+        if not Bridge.removeItem(src, line.name, line.qty, 'Market order handed over') then
+            for _, t in ipairs(taken) do Bridge.addItem(src, t.name, t.qty, 'Market order not handed over') end
             return false, line
         end
         taken[#taken + 1] = line

@@ -6,6 +6,7 @@ local npcs = {}
 local fixedPoints = {}
 local courierPoints = {}
 local courierBlips = {}
+local bays, bayVersion = {}, 0
 
 local function v3(c) return vector3(c.x + 0.0, c.y + 0.0, c.z + 0.0) end
 
@@ -88,6 +89,7 @@ function World.build()
     end
     hubBlip()
     restaurantBlips()
+    bayVersion = bayVersion + 1
 end
 
 function World.clerkNet(restIdx)
@@ -110,25 +112,43 @@ function World.collectPrompt(src, restIdx)
     if not net then return end
     setPoint(src, 'collect', {
         at = { netId = net, offset = vector3(0.0, 0.0, 0.2) }, label = L('t_collect'), icon = 'bag', reach = 2.5,
-        onUse = function(source) Delivery.collect(source) end,
+        onUse = function(source) return Delivery.collect(source) end,
     })
 end
 
 function World.doorPrompts(src, order)
-    local at = v3(order.door.coords)
-    local label = order.mood == 'away' and L('t_leave') or L('t_deliver')
-    setPoint(src, 'door:' .. order.id, {
-        at = { coords = at + vector3(0.0, 0.0, 0.3) }, label = label, icon = 'give', reach = 2.5,
-        onUse = function(source) Delivery.hand(source, order.id) end,
-    })
+    local at = v3(order.door.coords) + vector3(0.0, 0.0, 0.3)
+    local box = Config.DropOff.enabled
+    local label, icon = order.mood == 'away' and L('t_leave') or L('t_deliver'), 'give'
+    if box then
+        label, icon = L(order.placedAt and 't_photo' or 't_place'), order.placedAt and 'camera' or 'box'
+    end
+    local function use(source)
+        if not Config.DropOff.enabled then return Delivery.hand(source, order.id) end
+        TriggerClientEvent('pure-delivery:client:dropoff', source, order.id)
+    end
+    setPoint(src, 'door:' .. order.id, { at = { coords = at }, label = label, icon = icon, reach = 2.5, onUse = use })
     local CU = Config.Customers
-    if CU.enabled and CU.kerbside and order.mood ~= 'away' then
+    if not box and CU.enabled and CU.kerbside and order.mood ~= 'away' then
         setPoint(src, 'kerb:' .. order.id, {
-            at = { coords = at + vector3(0.0, 0.0, 0.3) }, label = label, icon = 'car', reach = 7.0,
-            require = { vehicle = 'in' },
-            onUse = function(source) Delivery.hand(source, order.id) end,
+            at = { coords = at }, label = label, icon = 'car', reach = 7.0, require = { vehicle = 'in' }, onUse = use,
         })
     end
+end
+
+function World.bays(src, label)
+    local old = bays[src]
+    if (old and old.label) == label and (not old or old.version == bayVersion) then return end
+    local spots = label and Locations.bays() or {}
+    for i = 1, math.max(old and old.count or 0, #spots) do
+        setPoint(src, 'bay:' .. i, spots[i] and {
+            at = { coords = v3(spots[i]) + vector3(0.0, 0.0, 0.5) }, label = label, icon = 'garage', reach = 3.0,
+            onUse = function(source)
+                CreateThread(function() Delivery.scooter(source, i) end)
+            end,
+        })
+    end
+    bays[src] = label and { label = label, count = #spots, version = bayVersion } or nil
 end
 
 function World.dropPrompt(src, name) setPoint(src, name, nil) end
@@ -149,7 +169,7 @@ end
 
 function World.clearCourier(src)
     for _, id in pairs(courierPoints[src] or {}) do Whip.core:RemovePoint(id) end
-    courierPoints[src] = nil
+    courierPoints[src], bays[src] = nil, nil
     for id in pairs(courierBlips[src] or {}) do Whip.core:HideBlip(id) end
     courierBlips[src] = nil
 end
@@ -182,10 +202,11 @@ end
 Whip.onConfigChanged('Blips', rebuildSoon)
 Whip.onConfigChanged('JobCenter', rebuildSoon)
 Whip.onConfigChanged('PlayerRestaurants', rebuildSoon)
+Whip.onConfigChanged('ScooterBays', function() bayVersion = bayVersion + 1 end)
 World.rebuildSoon = function()
     if Locations.ready then rebuildSoon() end
 end
 
 function World.lost()
-    npcs, fixedPoints, courierPoints, courierBlips, shownSurge = {}, {}, {}, {}, {}
+    npcs, fixedPoints, courierPoints, courierBlips, shownSurge, bays = {}, {}, {}, {}, {}, {}
 end

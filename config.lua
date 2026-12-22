@@ -323,9 +323,25 @@ Config.ParSpeedMs = 12.0                 -- par for the ride
 Config.ParBufferS = 45                   -- walk to the door and hand over (per door)
 Config.MaxPlausibleSpeedMs = 55.0        -- a faster average voids the time bonus
 Config.HandoverMs = 3000
+
+-- Item dado ao recolher o pedido (um por cliente) e caixa pousada à porta.
+Config.Package = { item = 'pure-delivery_package', prop = 'prop_cs_cardbox_01' }
+-- Mochila com inventário (só WHIP), entregue ao iniciar o turno e retirada no fim.
+Config.EatsItem = { slots = 8, prop = 'prop_cs_heist_bag_02' }
+-- Depois de terminar o turno podes ficar com a mota. Se ficares a mais de 'radius' metros
+-- durante 'seconds' segundos, ela é apagada e perdes a caução.
+Config.KeepScooter = { radius = 30.0, seconds = 120 }
+-- Lugares onde se guarda a mota (radius = distância ao lugar).
+Config.Return = { enabled = true, radius = 8.0 }
+-- Lugares extra para a mota: se o principal estiver ocupado, tenta o seguinte.
+Config.ScooterSpots = {
+    vec4(-557.56, -929.63, 23.86, 86.61),
+    vec4(-556.88, -933.40, 23.85, 93.38),
+    vec4(-556.40, -937.76, 23.85, 87.28),
+}
 Config.FrontRadius = 6.0                 -- metres from a restaurant's clerk to collect
 Config.DoorRadius = 3.5                  -- metres from the customer's door to hand over
-Config.BagProp = 'prop_food_bag1'        -- paper bag in hand while delivering on foot
+Config.BagProp = false        -- saco de papel na mão (ex.: 'prop_food_bag1'); false = nenhum
 
 -- Leave the lent scooter: dead, or farther than radius for seconds = the shift ends (no refund).
 Config.Abandon = { radius = 150.0, seconds = 300 }

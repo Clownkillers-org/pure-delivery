@@ -28,6 +28,7 @@ client_scripts {
     'whip/client.lua',
     'client/dutybag.lua',
     'client/admin.lua',
+    'client/package.lua',
     'client/main.lua',
     'client/phone.lua',
 }

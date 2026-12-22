@@ -87,13 +87,60 @@ end
 
 local function sessionOk(src, s) return sessions[src] == s and Bridge.sameCharacter(src, s) end
 
+local function packageItem()
+    if Bridge.inventory == 'none' then return nil end
+    local item = Config.Package and Config.Package.item
+    return item ~= '' and item or nil
+end
+
+local function removePackages(src, count)
+    local item = packageItem()
+    if not item then return end
+    local n = math.min(Bridge.itemCount(src, item), count)
+    if n > 0 then Bridge.removeItem(src, item, n) end
+end
+
+-- Retira as caixas que ficaram por entregar (cancelamento, tempo esgotado, fim de turno).
+local function takeBackPackages(src, job)
+    if not job or not job.packaged then return end
+    local left = 0
+    for _, o in ipairs(job.orders) do
+        if not o.delivered then left = left + 1 end
+    end
+    job.packaged = nil
+    removePackages(src, left)
+end
+
+local function atReturnSpot(coords)
+    local radius = Config.Return and Config.Return.radius or 8.0
+    local spots = { Config.JobCenter.scooter }
+    for _, spot in ipairs(Config.ScooterSpots or {}) do spots[#spots + 1] = spot end
+    for _, spot in ipairs(spots) do
+        if #(coords.xy - spot.xy) <= radius then return true end
+    end
+    return false
+end
+
+-- Motas que ficaram com o jogador depois de terminar o turno.
+local loans = {}
+
+local function scooterSpots()
+    local list = { Config.JobCenter.scooter }
+    for _, spot in ipairs(Config.ScooterSpots or {}) do list[#list + 1] = spot end
+    return list
+end
+
 local function spawnScooter(src, s)
     local V = Config.Vehicle
     local model = History.perks(s).vehicle
     if not model or model == '' then model = V.model end
     local prefix = (V.platePrefix or 'PD'):sub(1, 4)
     local function plate() return ('%s%0' .. (8 - #prefix) .. 'd'):format(prefix, math.random(0, 10 ^ (8 - #prefix) - 1)) end
-    local ok, why = Bridge.spawnScooter(src, s, Config.JobCenter.scooter, model, plate)
+    local ok, why
+    for _, spot in ipairs(scooterSpots()) do
+        ok, why = Bridge.spawnScooter(src, s, spot, model, plate)
+        if ok then break end
+    end
     if not ok then print(('^1[pure-delivery] scooter spawn failed for %s (model %s): %s^7'):format(who(src), model, tostring(why))) end
     return ok
 end
@@ -103,7 +150,7 @@ local function scooterReturned(s)
     if not veh then return false end
     local c = GetEntityCoords(veh)
     local r = Config.Deposit.returnRadius
-    return #(c.xy - Config.JobCenter.ped.xy) <= r or nearestRestaurant(c, r) ~= nil
+    return atReturnSpot(c) or #(c.xy - Config.JobCenter.ped.xy) <= r or nearestRestaurant(c, r) ~= nil
 end
 
 local function depositBack(s)
@@ -361,7 +408,7 @@ local function publicJob(job)
             door = (doorsOpen and not o.delivered) and o.door.coords or nil,
         }
     end
-    return {
+    return { awaitPhoto = job.awaitPhoto,
         id = job.id, rest = job.rest, restLabel = not isMarket(job) and placeLabel(job) or nil, kind = job.kind,
         market = publicMarket(job), visited = job.visited or nil,
         phase = job.phase, orders = orders, parS = job.parS,
@@ -371,7 +418,15 @@ local function publicJob(job)
     }
 end
 
-local function buildState(src, stats)
+local function payKey(src) return 'payto:' .. tostring(Bridge.identifier(src)) end
+
+local function payAccount(src)
+    local v = GetResourceKvpString(payKey(src))
+    if v == 'cash' or v == 'bank' then return v end
+    return Config.PayAccount
+end
+
+local function buildCore(src, stats)
     local s = sessions[src]
     local state = { onDuty = s ~= nil, deposit = Config.Deposit.amount }
     if stats then state.deliveries, state.today, state.total = stats.deliveries, stats.today, stats.earned end
@@ -395,6 +450,18 @@ local function buildState(src, stats)
     end
     return state
 end
+local function buildState(src, stats)
+    local st = buildCore(src, stats)
+    st.payTo = payAccount(src)
+    return st
+end
+
+function Delivery.togglePay(src)
+    local to = payAccount(src) == 'cash' and 'bank' or 'cash'
+    SetResourceKvp(payKey(src), to)
+    Bridge.notify(src, L(to == 'cash' and 'pay_now_cash' or 'pay_now_bank'), 'success')
+end
+
 Delivery.buildState = buildState
 
 local function route(src, s)
@@ -525,17 +592,31 @@ local function endShift(src, reason)
     World.clearCourier(src)
     Bridge.clockOff(src)
     local online = reason ~= 'drop' and GetPlayerName(src) ~= nil
+    if online then
+        takeBackPackages(src, s.job)
+        if Bridge.removeEats then Bridge.removeEats(src) end
+    end
     if online and not stopping then Bridge.dropBag(src) end
 
-    local held, refund = s.deposit, false
+    local keep = reason == 'manual' and online and s.mode == 'scooter' and not s.spawning and vehUsable(s)
+    if keep then
+        loans[src] = s
+        s.awayS = 0
+    end
+
+    local held, refund = (not keep) and s.deposit or nil, false
     if held then
         refund = stopping or s.spawning or (reason ~= 'abandon' and depositBack(s))
         if not (stopping and IsWhip) then settleDeposit(src, s, refund, online) end
     end
-    if not (stopping and IsWhip) then Bridge.deleteScooter(s, online and src or nil) end
+    if not keep and not (stopping and IsWhip) then Bridge.deleteScooter(s, online and src or nil) end
 
     if online then
         TriggerClientEvent('pure-delivery:client:ended', src)
+        if keep then
+            TriggerClientEvent('pure-delivery:client:loan', src, s.netId)
+            notify(src, L('scooter_kept', Config.KeepScooter.radius, Config.KeepScooter.seconds), 'success')
+        end
         Phone.push(src, { onDuty = false })
         if Config.Summary and Config.Summary.enabled and s.orders > 0 then
             TriggerClientEvent('pure-delivery:client:summary', src, {
@@ -567,6 +648,7 @@ end)
 
 local function clockOn(src, mode)
     if sessions[src] then return { ok = false, err = L('already_on') } end
+    if loans[src] then mode = 'scooter' end -- ainda tem a mota: continua com ela
     if mode == 'own' and Config.Vehicle.allowOwn == false then return { ok = false, err = L('own_not_allowed') } end
     local id = Bridge.identifier(src)
     if not id then return { ok = false } end
@@ -586,7 +668,12 @@ local function clockOn(src, mode)
         return { ok = false, err = err }
     end
 
-    if mode == 'scooter' then
+    removePackages(src, 100) -- sobras de um turno anterior (ex.: desconexão)
+
+    local loan = loans[src]
+    if loan and loan.id ~= id then loan = nil end
+
+    if mode == 'scooter' and not loan then
         local ok, depositWhy = Bridge.takeDeposit(src, s)
         if not ok then return cancel(depositWhy) end
         if not sessionOk(src, s) then return cancel() end
@@ -599,7 +686,13 @@ local function clockOn(src, mode)
         s.rating, s.premium = prof.rating, prof.rating >= (Config.Ratings.premiumAt or 5)
     end
 
-    if mode == 'scooter' then
+    if loan and loans[src] == loan then
+        if not sessionOk(src, s) then return cancel() end
+        loans[src] = nil
+        for _, k in ipairs({ 'veh', 'netId', 'plate', 'vehicleId', 'deposit', 'holds', 'holdRefundable' }) do s[k] = loan[k] end
+        TriggerClientEvent('pure-delivery:client:loan', src, nil)
+        notify(src, L('scooter_reused'), 'success')
+    elseif mode == 'scooter' then
         local spawned = sessionOk(src, s) and spawnScooter(src, s)
         if not sessionOk(src, s) then return cancel() end
         if not spawned then return cancel(L('scooter_failed')) end
@@ -609,10 +702,12 @@ local function clockOn(src, mode)
         notify(src, L('clocked_on_own'), 'success')
     end
     s.spawning = false
+    s.tookScooter = mode == 'scooter'
     s.nextOfferAt = os.time() + between(OF.firstS)
     Bridge.clockOn(src)
     if sessions[src] ~= s then return { ok = false } end
     Bridge.wearBag(src)
+    if Bridge.giveEats then Bridge.giveEats(src, s) end
     hook('onShiftStart', src, mode)
     Bridge.log(src, 'delivery_shift_start', mode)
     Discord.log('shifts', ('%s signed on (%s)'):format(who(src), mode))
@@ -621,6 +716,82 @@ local function clockOn(src, mode)
 end
 
 RPC.register('clockOn', { rateLimit = 2000, params = { { 'mode', 'enum', { 'scooter', 'own' } } } }, clockOn)
+
+RPC.register('returnScooter', { rateLimit = 1000 }, function(src)
+    local s = sessions[src]
+    local offDuty = s == nil
+    if offDuty then
+        s = loans[src]
+        if s and not Bridge.sameCharacter(src, s) then s = nil end
+    end
+    if not s or s.mode ~= 'scooter' or s.spawning then return { ok = false } end
+    if s.job and not offDuty then return { ok = false, err = L('return_busy') } end
+    local veh = vehUsable(s) and Bridge.scooter(s)
+    if not veh then return { ok = false } end
+    local c = GetEntityCoords(veh)
+    if not atReturnSpot(c) or not pedNear(src, c, 6.0) then return { ok = false, err = L('return_scooter') } end
+    local held = s.deposit
+    if held then
+        local refund = vehHealth(s) >= Config.Deposit.refundMinHealth
+        settleDeposit(src, s, refund, true)
+        notify(src, refund and L('refund', held) or L('no_refund'), refund and 'success' or 'error')
+    end
+    Bridge.deleteScooter(s, src)
+    if IsWhip then World.dropBlip(src, 'scooter') end
+    if offDuty then
+        loans[src] = nil
+        TriggerClientEvent('pure-delivery:client:loan', src, nil)
+        notify(src, L('scooter_stored'), 'success')
+        return { ok = true }
+    end
+    s.mode, s.awayS, s.paused = 'own', 0, true
+    dropOffer(src, s, 'pause')
+    notify(src, L('scooter_stored'), 'success')
+    pushSoon(src)
+    return { ok = true, state = buildState(src) }
+end)
+
+RPC.register('boxPlaced', { rateLimit = 500, params = { { 'orderId', 'string', 40 } } }, function(src, orderId)
+    local s = sessions[src]
+    local job = s and s.job
+    if not job or not job.handover or job.handover.id ~= orderId then return { ok = false } end
+    if not Phone.hasCourierApp() then return { ok = true, useApp = false } end
+    job.awaitPhoto = orderId
+    pushSoon(src)
+    return { ok = true, useApp = true }
+end)
+
+function Delivery.newScooter(src)
+    local s = sessions[src]
+    if not s or s.mode ~= 'own' or s.spawning then return { ok = false, err = L('scooter_already') } end
+    if not pedNear(src, Config.JobCenter.ped, 45.0) then
+        Bridge.waypoint(src, Config.JobCenter.ped)
+        return { ok = false, err = L('too_far_center') }
+    end
+    s.spawning = true
+    local ok, why = Bridge.takeDeposit(src, s)
+    if not ok then s.spawning = false return { ok = false, err = why } end
+    local spawned = sessionOk(src, s) and spawnScooter(src, s)
+    if not spawned or not sessionOk(src, s) then
+        Bridge.deleteScooter(s, src)
+        if s.deposit then settleDeposit(src, s, true, GetPlayerName(src) ~= nil) end
+        s.spawning = false
+        return { ok = false, err = L('scooter_failed') }
+    end
+    s.mode, s.tookScooter, s.spawning, s.awayS = 'scooter', true, false, 0
+    s.paused, s.missed = nil, 0
+    s.nextOfferAt = os.time() + between(OF.firstS)
+    notify(src, s.deposit and L('clocked_on_scooter', s.deposit) or L('clocked_on_scooter_free'), 'success')
+    pushSoon(src)
+    return { ok = true, state = buildState(src) }
+end
+
+RPC.register('newScooter', { rateLimit = 2000 }, function(src) return Delivery.newScooter(src) end)
+
+RPC.register('payTo', { rateLimit = 500 }, function(src)
+    Delivery.togglePay(src)
+    return { ok = true, state = buildState(src) }
+end)
 
 RPC.register('clockOff', { rateLimit = 1000, whileDead = true }, function(src)
     local s = sessions[src]
@@ -721,6 +892,7 @@ function Delivery.abandon(src)
     s.job, s.streak = nil, 0
     remember(s, job)
     clearJobPrompts(src, job)
+    takeBackPackages(src, job)
     PlayerOrders.requeue(job.posted)
     Market.closeLedger(src)
     scheduleNext(s, OF.declineCooldownS)
@@ -736,6 +908,17 @@ local function pickup(src)
     local rest = Config.Restaurants[job.rest]
     if not rest or not pedNear(src, rest.front, Config.FrontRadius) then
         return false, L('wrong_restaurant', rest and rest.label or '?')
+    end
+    local item = packageItem()
+    if item then
+        local added
+        if Bridge.addPackages then
+            added = Bridge.addPackages(src, s, item, #job.orders)
+        else
+            added = Bridge.addItem(src, item, #job.orders)
+        end
+        if not added then return false, L('package_full') end
+        job.packaged = true
     end
     job.phase, job.pickedAt = 'deliver', os.time()
     local F = Config.Food
@@ -756,7 +939,10 @@ end
 
 function Delivery.collect(src)
     local ok, why = pickup(src)
-    if not ok then return false, why end
+    if not ok then
+        if why then notify(src, why, 'error') end
+        return false, why
+    end
     TriggerClientEvent('pure-delivery:client:sound', src, 'pickup')
     push(src)
     return true
@@ -796,12 +982,13 @@ local function canHand(src, orderId)
         local miss = Market.missing(src, job.market.lines)
         if #miss > 0 then return nil, missingText(miss) end
     end
+    if job.packaged and Bridge.itemCount(src, packageItem()) < 1 then return nil, L('package_missing') end
     return s, job, o
 end
 
 local function completeOrder(src, s, job, o)
     o.delivered = true
-    job.handover = nil
+    job.handover, job.awaitPhoto = nil, nil
 
     local refund = 0
     if isMarket(job) then
@@ -822,6 +1009,10 @@ local function completeOrder(src, s, job, o)
         refund = Market.refund(src, job.market.lines)
         Market.closeLedger(src)
         if not job.pickedAt then job.pickedAt = job.acceptedAt end
+    end
+    if job.packaged and not Bridge.removeItem(src, packageItem(), 1) then
+        o.delivered = nil
+        return false, L('package_missing')
     end
     World.dropPrompt(src, 'door:' .. o.id)
     World.dropPrompt(src, 'kerb:' .. o.id)
@@ -883,7 +1074,7 @@ local function completeOrder(src, s, job, o)
     end
 
     local place = placeLabel(job)
-    if pay > 0 and not Bridge.addMoney(src, Config.PayAccount, pay, ('Courier delivery: %s'):format(place)) then
+    if pay > 0 and not Bridge.addMoney(src, payAccount(src), pay, ('Courier delivery: %s'):format(place)) then
         print(('^1[pure-delivery] payout failed %s id=%s $%d^7'):format(who(src), s.id, pay))
         notify(src, L('pay_failed'), 'error')
     end
@@ -938,30 +1129,12 @@ end
 if IsWhip then
     function Delivery.hand(src, orderId)
         local s, job, o = canHand(src, orderId)
-        if not s then return false, job end
-        if s.handing then return false end
-        s.handing = o.id
-        local inCar = GetVehiclePedIsIn(GetPlayerPed(src), false) ~= 0
-        CreateThread(function()
-            TriggerClientEvent('pure-delivery:client:handing', src, o.id, inCar)
-            local done, why = Whip.core:Progress(src, {
-                label = L('handover'), duration = Config.HandoverMs + (inCar and 2500 or 0),
-                anim = not inCar and { dict = 'mp_common', clip = 'givetake1_a' } or nil,
-                disable = { move = true, car = true, combat = true },
-                near = { coords = vector3(o.door.coords.x, o.door.coords.y, o.door.coords.z), range = doorReach(src) + 1.5 },
-            })
-            if s.handing == o.id then s.handing = nil end
-            if not sessionOk(src, s) or s.job ~= job or o.delivered then return end
-            if not done then
-                if why ~= 'busy' then notify(src, L('handover_cancel'), 'error') end
-                TriggerClientEvent('pure-delivery:client:handed', src, o.id, false)
-                return
-            end
-            local ok, err = completeOrder(src, s, job, o)
-            TriggerClientEvent('pure-delivery:client:handed', src, o.id, ok == true)
-            if not ok then notify(src, err, 'error') end
-            if sessions[src] then push(src) end
-        end)
+        if not s then
+            if job then notify(src, job, 'error') end
+            return false
+        end
+        job.handover = { id = o.id, at = GetGameTimer() }
+        TriggerClientEvent('pure-delivery:client:dropoff', src, o.id)
         return true
     end
 else
@@ -979,21 +1152,24 @@ else
         job.handover = { id = o.id, at = GetGameTimer() }
         return { ok = true }
     end)
+end
 
-    RPC.register('deliver', { rateLimit = 250, params = { { 'orderId', 'string', 40 } } }, function(src, orderId)
-        local s = sessions[src]
-        local job = s and s.job
-        if not doorOpen(job) or not job.handover then return { ok = false } end
-        local o = findOrder(job, orderId)
-        if not o or o.delivered or job.handover.id ~= o.id then return { ok = false } end
-        if GetGameTimer() - job.handover.at < Config.HandoverMs * 0.75 then return { ok = false } end
-        if not pedNear(src, o.door.coords, doorReach(src)) then return { ok = false } end
-        local done, err = completeOrder(src, s, job, o)
-        if not done then return { ok = false, err = err } end
-        if sessions[src] then pushSoon(src) end
-        return { ok = true, state = sessions[src] and buildState(src) or nil }
-    end)
+RPC.register('deliver', { rateLimit = 250, params = { { 'orderId', 'string', 40 } } }, function(src, orderId)
+    local s = sessions[src]
+    local job = s and s.job
+    if not doorOpen(job) or not job.handover then return { ok = false } end
+    local o = findOrder(job, orderId)
+    if not o or o.delivered or job.handover.id ~= o.id then return { ok = false } end
+    if GetGameTimer() - job.handover.at < Config.HandoverMs * 0.75 then return { ok = false } end
+    if not pedNear(src, o.door.coords, doorReach(src)) then return { ok = false } end
+    if GetVehiclePedIsIn(GetPlayerPed(src), false) ~= 0 then return { ok = false } end
+    local done, err = completeOrder(src, s, job, o)
+    if not done then return { ok = false, err = err } end
+    if sessions[src] then pushSoon(src) end
+    return { ok = true, state = sessions[src] and buildState(src) or nil }
+end)
 
+if not IsWhip then
     RPC.register('marketCounts', { rateLimit = 2000 }, function(src)
         local s = sessions[src]
         local job = s and s.job
@@ -1049,10 +1225,11 @@ CreateThread(function()
             if sessions[src] == s and not s.spawning then
                 if Bridge.bagMissing(src) then Bridge.wearBag(src) end
                 local job = s.job
-                if job and not s.handing and now - job.acceptedAt > job.timeoutS then
+                if job and not (job.handover and GetGameTimer() - job.handover.at < 180000) and now - job.acceptedAt > job.timeoutS then
                     s.job, s.streak = nil, 0
                     remember(s, job)
                     clearJobPrompts(src, job)
+                    takeBackPackages(src, job)
                     PlayerOrders.requeue(job.posted)
                     Market.closeLedger(src)
                     scheduleNext(s, OF.declineCooldownS)
@@ -1151,14 +1328,75 @@ end)
 
 function Delivery.session(src) return sessions[src] end
 
-AddEventHandler('playerDropped', function() endShift(source, 'drop') end)
+-- Fora de turno: mota guardada (devolve a caução) ou abandonada (perde a caução).
+local function endLoan(src, refund, online)
+    local s = loans[src]
+    if not s then return end
+    loans[src] = nil
+    if s.deposit then settleDeposit(src, s, refund, online) end
+    Bridge.deleteScooter(s, online and src or nil)
+    if online then TriggerClientEvent('pure-delivery:client:loan', src, nil) end
+end
 
-Bridge.onUnloaded(function(src) endShift(src, 'drop') end)
+CreateThread(function()
+    local STEP = 2
+    while true do
+        Wait(STEP * 1000)
+        local list = {}
+        for src in pairs(loans) do list[#list + 1] = src end
+        for _, src in ipairs(list) do
+            local s = loans[src]
+            if s then
+                if not vehUsable(s) then
+                    endLoan(src, false, true)
+                    notify(src, L('scooter_lost_loan'), 'error')
+                else
+                    Bridge.trackDeposit(s, s.deposit ~= nil and depositBack(s))
+                    local ped = GetPlayerPed(src)
+                    local away = ped == 0 or #(GetEntityCoords(ped) - GetEntityCoords(Bridge.scooter(s))) > Config.KeepScooter.radius
+                    if not away then
+                        s.awayS = 0
+                    else
+                        if s.awayS == 0 then notify(src, L('scooter_far', Config.KeepScooter.seconds), 'error') end
+                        s.awayS = s.awayS + STEP
+                        if s.awayS >= Config.KeepScooter.seconds then
+                            endLoan(src, false, true)
+                            notify(src, L('scooter_removed'), 'error')
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+local function dropLoan(src)
+    local s = loans[src]
+    if s then endLoan(src, depositBack(s), false) end
+end
+
+AddEventHandler('playerDropped', function()
+    local src = source
+    endShift(src, 'drop')
+    dropLoan(src)
+end)
+
+Bridge.onUnloaded(function(src)
+    endShift(src, 'drop')
+    dropLoan(src)
+end)
 Bridge.onOffDuty(function(src) endShift(src, 'manual') end)
 
 AddEventHandler('onResourceStop', function(name)
     if name ~= RESOURCE then return end
     for _, a in ipairs(active()) do endShift(a.src, 'restart') end
+    for src, s in pairs(loans) do
+        if IsWhip then
+            Bridge.trackDeposit(s, true) -- o whip_core devolve o dinheiro quando o recurso pára
+        else
+            endLoan(src, true, true)
+        end
+    end
 end)
 
 local function boot()

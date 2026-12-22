@@ -50,7 +50,6 @@ Whip.playerSetting({
     set = function(on) Sounds.set(on == true) end,
 })
 
-AddEventHandler('whip_core:ui:stateChanged', function(e)
-    if type(e) == 'table' and e.open and not Screen.any() then DutyBag.suspend() end
-end)
+-- The duty bag stays on when the phone or another screen opens. Clothing menus still take it off
+-- through Config.DutyBag.menuEvents (config.lua).
 AddEventHandler('whip_core:appearance:modelChanged', function() DutyBag.suspend() end)

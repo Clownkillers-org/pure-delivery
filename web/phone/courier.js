@@ -3,6 +3,8 @@
   const GLYPH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="17.5" r="2.5"/><circle cx="18" cy="17.5" r="2.5"/><path d="M8.5 17.5h6.2l2.3-6.5h-3.5M17 11l-1.4-4.5H13"/><path d="M3.5 13.5h6.5l1.5 4"/><rect x="3" y="8" width="5.5" height="5" rx="1"/></svg>';
   const BAG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7V6a5 5 0 0 1 10 0v1h3l-1 14H5L4 7h3zm2 0h6V6a3 3 0 0 0-6 0v1z"/></svg>';
   const CART = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2.6l.6 2H21l-2.2 8.2a2 2 0 0 1-1.9 1.5H8.6l.5 1.8H19v2H7.6L4.1 5H3V3zm5.5 16.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm9 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></svg>';
+  const CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  const payRow = (app, v) => K.row({ label: T(app, 'ph_payto'), value: T(app, v.payTo === 'cash' ? 'ph_cash' : 'ph_bank'), act: 'payto', chev: false, hint: T(app, 'ph_payto') });
   const ROUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.2"/><path d="M6 15.8V12a3 3 0 0 1 3-3h6a3 3 0 0 0 0-6h-3"/><path d="M17.5 14.5l1.5 1.5 3-3"/></svg>';
 
   const money = (n) => '$' + Math.floor(Math.abs(+n || 0)).toLocaleString('en-US');
@@ -81,6 +83,7 @@
     const list = market ? K.list(j.market.lines.map((l) => K.row({ label: `${l.qty}x ${l.label}`, value: money(l.qty * (l.price || 0)) })),
       { header: T(app, 'ph_list'), footer: fmt(T(app, 'ph_refund'), j.market.estimate || 0) }) : '';
     return hero(app, T(app, 'ph_order'), market ? j.market.store : (j.restLabel || ''), mmss(left), step, 'job')
+      + (j.awaitPhoto ? K.list([K.row({ icon: CAMERA, label: T(app, 'ph_photo'), sub: T(app, 'ph_photo_note'), act: 'photo', hint: T(app, 'ph_photo') })]) : '')
       + K.list([K.row({ icon: ROUTE, label: T(app, 'ph_route'), act: 'route', hint: T(app, 'ph_route') })])
       + list
       + K.list(stops, { header: T(app, 'ui_deliveries') })
@@ -89,9 +92,12 @@
 
   function workView(app) {
     const v = app.state.v;
-    if (v.offer && !v.job) return offerView(app);
-    if (v.job) return jobView(app);
-    return hero(app, v.level ? `${T(app, 'ui_level')} · ${v.level}` : T(app, 'ph_app'), v.paused ? T(app, 'ui_pause') : T(app, 'ph_now'),
+    const rows = [K.row({ label: T(app, v.paused ? 'ui_resume' : 'ui_pause'), act: 'pause', chev: false, hint: T(app, v.paused ? 'ui_resume' : 'ui_pause') })];
+    if (v.mode === 'own') rows.push(K.row({ label: T(app, 'ui_new_scooter'), act: 'scooter', chev: false, hint: T(app, 'ui_new_scooter') }));
+    const extra = K.list(rows);
+    if (v.offer && !v.job) return offerView(app) + extra;
+    if (v.job) return jobView(app) + extra;
+    return extra + hero(app, v.level ? `${T(app, 'ui_level')} · ${v.level}` : T(app, 'ph_app'), v.paused ? T(app, 'ui_pause') : T(app, 'ph_now'),
       null, v.paused ? T(app, 'ui_paused_note') : T(app, 'ui_waiting_phone'), v.paused ? 'off' : '');
   }
 
@@ -100,8 +106,8 @@
     const tiles = `<div class="cr-tiles">${stat(T(app, 'ui_earned'), money(v.earned))}${stat(T(app, 'ui_deliveries'), String(v.orders || 0))}`
       + `${stat(T(app, 'ui_streak'), `+${v.streakPct || 0}%`)}` + (v.rating ? stat(T(app, 'ui_rating'), `${(+v.rating).toFixed(1)} ★`) : '') + '</div>';
     const controls = [];
-    if (!v.job) controls.push(K.row({ label: v.paused ? T(app, 'ui_resume') : T(app, 'ui_pause'), act: 'pause', chev: false, hint: v.paused ? T(app, 'ui_resume') : T(app, 'ui_pause') }));
     if (v.history) controls.push(K.row({ icon: I.recent, label: T(app, 'ui_history'), act: 'history', hint: T(app, 'ui_history') }));
+    controls.push(payRow(app, v));
     controls.push(K.row({ label: T(app, 'ui_stop'), act: 'ask', d: { what: 'stop' }, tone: 'danger', chev: false, hint: T(app, 'ui_stop') }));
     return tiles + K.list(controls);
   }
@@ -112,6 +118,7 @@
     const v = app.state.v || {};
     const tiles = `<div class="cr-tiles">${stat(T(app, 'ui_deliveries'), String(v.deliveries || 0))}${stat(T(app, 'ui_today'), money(v.today))}${stat(T(app, 'ui_total'), money(v.total))}</div>`;
     const rows = [K.row({ icon: ROUTE, label: T(app, 'ui_mark_hub'), sub: K.esc(v.hub || ''), act: 'route', hint: T(app, 'ph_route'), html: true })];
+    rows.push(payRow(app, v));
     if (v.history) rows.push(K.row({ icon: I.recent, label: T(app, 'ui_history'), act: 'history', hint: T(app, 'ui_history') }));
     return hero(app, T(app, 'ph_app'), v.hub || '', null, T(app, 'ui_offduty_phone'), 'off') + tiles + K.list(rows);
   }
@@ -233,6 +240,9 @@
       reload(app) { app.state.loaded = false; return load(app); },
       accept(app, d) { const v = app.state.v; const id = (d && d.id) || (v && v.offer && v.offer.id); if (id) return call(app, 'accept', { id }); },
       decline(app, d) { const v = app.state.v; const id = (d && d.id) || (v && v.offer && v.offer.id); if (id) return call(app, 'decline', { id }); },
+      scooter(app) { return call(app, 'scooter', {}); },
+      payto(app) { return call(app, 'payto', {}); },
+      photo(app) { return call(app, 'photo', {}); },
       pause(app) { return call(app, 'pause', {}); },
       route(app) { return call(app, 'route', {}).then(() => app.toast(T(app, 'ph_route'))); },
       ask(app, d) { app.state.ask = d.what; },

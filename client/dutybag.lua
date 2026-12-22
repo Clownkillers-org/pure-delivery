@@ -8,6 +8,7 @@ local saved
 local worn
 local wanted = false
 local suspendSeq = 0
+local suspended = false
 
 local function enabled() return C.enabled == true end
 
@@ -82,17 +83,19 @@ end
 function DutyBag.wear()
     if not enabled() then return end
     wanted = true
-    if not worn then putOn() end
+    if suspended then return end
+    if not worn or GetPedDrawableVariation(PlayerPedId(), COMPONENT) ~= worn.drawable then putOn() end
 end
 
 function DutyBag.restore()
-    wanted = false
+    wanted, suspended = false, false
     suspendSeq = suspendSeq + 1
     if worn or saved then takeOff() end
 end
 
 local function suspend()
     if not enabled() or not wanted then return end
+    suspended = true
     if worn or saved then takeOff() end
     suspendSeq = suspendSeq + 1
     local mySeq = suspendSeq
@@ -103,7 +106,10 @@ local function suspend()
             if mySeq ~= suspendSeq or not wanted then return end
             if IsNuiFocused() or IsPlayerSwitchInProgress() or IsScreenFadedOut() then calm = 0 else calm = calm + 1 end
         end
-        if mySeq == suspendSeq and wanted and not worn then putOn() end
+        if mySeq == suspendSeq and wanted then
+            suspended = false
+            if not worn then putOn() end
+        end
     end)
 end
 
@@ -113,6 +119,10 @@ for _, name in ipairs(C.menuEvents or {}) do
 end
 
 DutyBag.suspend = suspend
+
+RegisterNetEvent('pure-delivery:client:eatsbag', function(has)
+    if has then DutyBag.wear() else DutyBag.restore() end
+end)
 
 local function repair()
     if not enabled() then return end

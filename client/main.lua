@@ -360,7 +360,7 @@ local function removeBag()
 end
 
 local function attachBag()
-    if bagObj then return end
+    if bagObj or not Config.BagProp then return end
     local model = loadModel(Config.BagProp)
     if not model then return end
     local p = ped()
@@ -377,7 +377,7 @@ local function watchBag()
     bagThread = true
     CreateThread(function()
         while job() and job().phase == 'deliver' and not (IsWhip and isMarket(job())) do
-            if inVehicle() then removeBag() else attachBag() end
+            if inVehicle() or handing then removeBag() else attachBag() end
             Wait(500)
         end
         removeBag()
@@ -434,8 +434,123 @@ end
 
 local function kerbside()
     local CU = Config.Customers
-    return CU and CU.enabled and CU.kerbside
+    return false -- entrega só a pé: é preciso pousar a caixa
 end
+
+local photoBusy = false
+
+local function takeDeliveryPhoto(id)
+    if photoBusy then return end
+    if inVehicle() or not Dropoff.near() then notify(L('photo_back'), 'error') return end
+    photoBusy = true
+    if Dropoff.photo() then
+        local d = doors[id]
+        if d and d.ped and DoesEntityExist(d.ped) then
+            TaskTurnPedToFaceEntity(d.ped, ped(), 1000)
+            customerTakes(d.ped)
+        end
+        if act('deliver', id) then Dropoff.clear(8000) end
+    end
+    photoBusy = false
+end
+
+-- apaga a caixa se o pedido for cancelado, expirar ou o turno acabar
+local function watchBox(jobId)
+    CreateThread(function()
+        while job() and job().id == jobId do
+            Wait(1000)
+        end
+        Dropoff.clear(8000)
+    end)
+end
+
+local function dropOff(id, checked)
+    if handing then return end
+    if inVehicle() then notify(L('photo_on_foot'), 'error') return end
+    handing = true
+    if not checked and not act('handover', id) then handing = false return end
+    removeBag()
+    if Dropoff.place() then
+        if job() then watchBox(job().id) end
+        local r = RPC.await('boxPlaced', id)
+        if r and r.ok and r.useApp then
+            notify(L('photo_open_app'))
+        elseif r and r.ok then
+            takeDeliveryPhoto(id)
+        end
+    else
+        notify(L('handover_cancel'), 'error')
+    end
+    handing = false
+end
+
+RegisterNetEvent('pure-delivery:client:dropoff', function(id) dropOff(id, true) end)
+
+RegisterNetEvent('pure-delivery:client:photo', function(id)
+    if GetResourceState('whip_phone') == 'started' then exports.whip_phone:Close() end
+    Wait(700)
+    takeDeliveryPhoto(id)
+end)
+
+local loanNet
+
+RegisterNetEvent('pure-delivery:client:loan', function(netId)
+    loanNet = netId
+    if not netId then return end
+    CreateThread(function()
+        local blip
+        while loanNet == netId do
+            local veh = NetworkDoesNetworkIdExist(netId) and NetToVeh(netId) or 0
+            if veh ~= 0 and DoesEntityExist(veh) then
+                local p = GetEntityCoords(veh)
+                if not blip then
+                    blip = AddBlipForCoord(p.x, p.y, p.z)
+                    SetBlipSprite(blip, 226)
+                    SetBlipColour(blip, 2)
+                    SetBlipScale(blip, 0.85)
+                    BeginTextCommandSetBlipName('STRING')
+                    AddTextComponentSubstringPlayerName(L('blip_scooter'))
+                    EndTextCommandSetBlipName(blip)
+                end
+                SetBlipCoords(blip, p.x, p.y, p.z)
+            end
+            Wait(1000)
+        end
+        if blip then RemoveBlip(blip) end
+    end)
+end)
+
+-- Devolver a mota num dos lugares de estacionamento.
+CreateThread(function()
+    while true do
+        local wait = 1000
+        local netId = loanNet
+        if state.onDuty then netId = state.mode == 'scooter' and state.netId or nil end
+        if netId and NetworkDoesNetworkIdExist(netId) then
+            local veh = NetToVeh(netId)
+            local me = GetEntityCoords(ped())
+            local spots = { Config.JobCenter.scooter }
+            for _, spot in ipairs(Config.ScooterSpots or {}) do spots[#spots + 1] = spot end
+            for _, spot in ipairs(spots) do
+                if veh ~= 0 and #(me - vec3(spot.x, spot.y, spot.z)) < 25.0 then
+                    wait = 0
+                    DrawMarker(1, spot.x, spot.y, spot.z - 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 1.5, 0.3,
+                        22, 163, 74, 120, false, false, 2, false, nil, nil, false)
+                    local parked = GetEntityCoords(veh)
+                    if not inVehicle() and #(parked.xy - spot.xy) <= (Config.Return and Config.Return.radius or 8.0)
+                        and #(me - parked) < 4.0 then
+                        BeginTextCommandDisplayHelp('STRING')
+                        AddTextComponentSubstringPlayerName(L('return_prompt'))
+                        EndTextCommandDisplayHelp(0, false, false, -1)
+                        if IsControlJustPressed(0, 38) and act('returnScooter') then scooterNet = nil end
+                        break
+                    end
+                end
+            end
+        end
+        Wait(wait)
+    end
+end)
 
 local function deliverOptions(id)
     local o0 = jobOrder(id)
@@ -450,35 +565,7 @@ local function deliverOptions(id)
             if not fromCar and o and #(GetEntityCoords(ped()) - vec3(o.door.x, o.door.y, o.door.z)) > 3.0 then return false end
             return not handing and open and o ~= nil and not o.delivered
         end,
-        onSelect = function()
-            if handing then return end
-            handing = true
-            if not act('handover', id) then handing = false return end
-            local d = doors[id]
-            local customer = d and d.ped
-            local veh = GetVehiclePedIsIn(ped(), false)
-            if customer and DoesEntityExist(customer) then
-                if veh ~= 0 then
-
-                    FreezeEntityPosition(customer, false)
-                    TaskGoToEntity(customer, veh, 6000, 1.5, 1.0, 0, 0)
-                    local deadline = GetGameTimer() + 6000
-                    while GetGameTimer() < deadline and #(GetEntityCoords(customer) - GetEntityCoords(veh)) > 2.5 do Wait(100) end
-                end
-                TaskTurnPedToFaceEntity(customer, ped(), 1000)
-            end
-            local done = Bridge.progress({
-                duration = Config.HandoverMs, label = L('handover'),
-                anim = veh == 0 and { dict = 'mp_common', clip = 'givetake1_a' } or nil,
-            })
-            if done then
-                if customer and DoesEntityExist(customer) then customerTakes(customer) end
-                act('deliver', id)
-            else
-                notify(L('handover_cancel'), 'error')
-            end
-            handing = false
-        end,
+        onSelect = function() dropOff(id) end,
     } }
 end
 
@@ -676,11 +763,11 @@ local function applyState(newState)
         clearJob()
         refreshHud()
         refreshOffer()
-        if wasOnDuty then DutyBag.restore() end
+        if wasOnDuty and not IsWhip then DutyBag.restore() end
         wasOnDuty = false
         return
     end
-    if not wasOnDuty then DutyBag.wear() end
+    if not wasOnDuty and not IsWhip then DutyBag.wear() end
     wasOnDuty = true
 
     setSurgeBlips()
@@ -787,6 +874,7 @@ local function boardView()
         view.empty = L('ui_offduty_note', state.deposit or 0)
         if state.allowOwn ~= false then view.actions[1] = { id = 'clockOnOwn', label = L('ui_start_own') } end
         view.actions[#view.actions + 1] = { id = 'clockOnScooter', label = L('ui_start_scooter'), main = true }
+        view.actions[#view.actions + 1] = { id = 'payTo', label = L(state.payTo == 'cash' and 'ui_pay_cash' or 'ui_pay_bank') }
         return view
     end
 
@@ -838,6 +926,8 @@ local function boardView()
         end
         view.actions[1] = { id = 'clockOff', label = L('ui_stop') }
         view.actions[2] = { id = 'pause', label = state.paused and L('ui_resume') or L('ui_pause'), main = state.paused == true }
+        view.actions[3] = state.mode == 'own' and { id = 'newScooter', label = L('ui_new_scooter') }
+            or { id = 'payTo', label = L(state.payTo == 'cash' and 'ui_pay_cash' or 'ui_pay_bank') }
     end
     return view
 end
@@ -1009,6 +1099,10 @@ RegisterNUICallback('action', function(data, cb)
     elseif id == 'decline' then
         local f = offer()
         if f then act('decline', f.id) end
+    elseif id == 'newScooter' then
+        act('newScooter')
+    elseif id == 'payTo' then
+        act('payTo')
     elseif id == 'pause' then
         act('pause')
     elseif id == 'abandon' then

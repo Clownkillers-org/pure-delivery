@@ -55,33 +55,108 @@ function Bridge.addMoney(src, account, amount, reason)
     return r ~= false and r ~= nil
 end
 
+-- Caução: primeiro o dinheiro que tem em mão, o que faltar sai do banco. O reembolso volta à origem.
 function Bridge.takeDeposit(src, s)
-    local dep = Config.Deposit
-    if dep.amount <= 0 then return true end
-    local holdId, why = Whip.core:HoldMoney(src, dep.amount, {
-        method = dep.account == 'cash' and 'cash' or 'bank', reason = 'Courier scooter deposit',
-    })
-    if not holdId then return false, why or L('no_money', dep.amount, dep.account) end
-    s.deposit, s.holdId = dep.amount, holdId
+    local total = Config.Deposit.amount
+    if total <= 0 then return true end
+    local cash = math.min(math.floor(tonumber(Whip.core:GetSpendableCash(src)) or 0), total)
+    local holds = {}
+    local function hold(method, amount)
+        if amount <= 0 then return true end
+        local id, why = Whip.core:HoldMoney(src, amount, { method = method, reason = 'Courier scooter deposit' })
+        if not id then return false, why end
+        holds[#holds + 1] = { id = id, amount = amount }
+        return true
+    end
+    local ok, why = hold('cash', cash)
+    if ok then ok, why = hold('bank', total - cash) end
+    if not ok then
+        for _, h in ipairs(holds) do Whip.core:SettleMoneyHold(h.id, 0) end
+        return false, why or L('no_money', total, 'bank')
+    end
+    s.deposit, s.holds, s.holdRefundable = total, holds, nil
     return true
 end
 
 function Bridge.settleDeposit(src, s, refund)
-    local holdId, amount = s.holdId, s.deposit
+    local holds = s.holds or {}
+    s.holds = nil
     CreateThread(function()
-        if not Whip.core:SettleMoneyHold(holdId, refund and 0 or amount) then
-            print(('^3[pure-delivery] deposit hold of %s already settled^7'):format(GetPlayerName(src) or src))
+        for _, h in ipairs(holds) do
+            if not Whip.core:SettleMoneyHold(h.id, refund and 0 or h.amount) then
+                print(('^3[pure-delivery] deposit hold of %s already settled^7'):format(GetPlayerName(src) or src))
+            end
         end
     end)
 end
 
 function Bridge.trackDeposit(s, refundable)
-    if not s.holdId then return end
-    local keep = refundable and 0 or s.deposit
-    if keep ~= s.holdKeep then
-        s.holdKeep = keep
-        Whip.core:SpendMoneyHold(s.holdId, keep)
+    if not s.holds or refundable == s.holdRefundable then return end
+    s.holdRefundable = refundable
+    for _, h in ipairs(s.holds) do
+        Whip.core:SpendMoneyHold(h.id, refundable and 0 or h.amount)
     end
+end
+
+-- Mochila Eats: um item com inventário próprio onde vão as encomendas.
+local EATS = 'pure-delivery_eats'
+
+local function eatsSlots() return Config.EatsItem and Config.EatsItem.slots or 8 end
+
+local function giveEats(src, s)
+    s.eatsTag = s.eatsTag or ('eats-%s-%d'):format(tostring(Whip.core:GetCharId(src)), os.time())
+    local addr = Whip.core:FindItemByMetadata('eatsTag', s.eatsTag)
+    if addr and Whip.core:GetItemCount(src, EATS) > 0 then return addr end
+    if not Whip.core:AddItem(src, EATS, 1, { eatsTag = s.eatsTag, slots = {} }, { noDrop = true }) then return nil end
+    return Whip.core:FindItemByMetadata('eatsTag', s.eatsTag)
+end
+
+-- A mochila aparece nas costas enquanto o jogador tiver o item.
+local hasEats = {}
+CreateThread(function()
+    while true do
+        Wait(2000)
+        for _, id in ipairs(GetPlayers()) do
+            local src = tonumber(id)
+            local has = (tonumber((Whip.core:GetItemCount(src, EATS))) or 0) > 0
+            if has or hasEats[src] then TriggerClientEvent('pure-delivery:client:eatsbag', src, has) end
+            hasEats[src] = has or nil
+        end
+    end
+end)
+AddEventHandler('playerDropped', function() hasEats[source] = nil end)
+
+function Bridge.removeEats(src)
+    local n = Whip.core:GetItemCount(src, EATS)
+    if n and n > 0 then Whip.core:RemoveItem(src, EATS, n) end
+end
+
+function Bridge.giveEats(src, s)
+    Bridge.removeEats(src) -- sobras de turnos anteriores
+    if not giveEats(src, s) then Bridge.notify(src, L('eats_full'), 'error') end
+end
+
+function Bridge.addPackages(src, s, item, count)
+    local addr = giveEats(src, s)
+    local data = addr and Whip.core:GetItemAt(addr)
+    if data then
+        local slots, target = {}, nil
+        for k, v in pairs(data.metadata and data.metadata.slots or {}) do
+            local i = tonumber(k) or k
+            slots[i] = v
+            if v.item == item then target = i end
+        end
+        if target then
+            slots[target].amount = (slots[target].amount or 1) + count
+        else
+            for i = 1, eatsSlots() do
+                if not slots[i] then target = i break end
+            end
+            if target then slots[target] = { item = item, amount = count, metadata = {} } end
+        end
+        if target and Whip.core:SetItemMetadata(addr, { slots = slots }) then return true end
+    end
+    return Bridge.addItem(src, item, count) -- sem mochila: vai para os bolsos
 end
 
 function Bridge.spawnScooter(src, s, spot, model, plate)
@@ -244,6 +319,27 @@ local function registerItems()
         label = 'Pure Delivery places editor',
         description = 'Move, add and remove the courier hub, restaurants and customer doors (/deliveryadmin).',
     })
+    local package = Config.Package and Config.Package.item
+    if package and package ~= '' then
+        Whip.core:RegisterItem(package, {
+            name = 'Delivery Package', desc = 'A customer order.',
+            weight = 0.5, type = 'tool', stack = true, prop = Config.Package.prop, pureEats = true,
+        })
+        Whip.core:RegisterItem('pure-delivery_eats', {
+            name = 'Eats Bag', desc = 'Holds your delivery orders.',
+            weight = 0.5, type = 'tool', stack = false, maxStack = 1, usable = false,
+            defaultAction = 'open_pure_eats', prop = Config.EatsItem.prop,
+            contextOptions = {
+                { action = 'open_pure_eats', label = 'Open', icon = '&#128092;' },
+                { action = 'close_pure_eats', label = 'Close', icon = '&#10006;' },
+            },
+        })
+        Whip.core:RegisterContextAction('close_pure_eats', function(source) Whip.core:ClosePanel(source) end)
+        Whip.core:RegisterPanelItem('pure-delivery_eats', {
+            label = 'Eats Bag', slots = Config.EatsItem.slots, storageKey = 'slots',
+            action = 'open_pure_eats', allowedItems = { package }, allowedFlag = 'pureEats',
+        })
+    end
     local item = Config.Food.thermalItem
     if item and item:sub(1, #RESOURCE) == RESOURCE then
         Whip.core:RegisterItem(item, {

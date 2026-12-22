@@ -20,7 +20,7 @@ local function spawnClerk(key, model, at)
     local npcId, netId = Whip.core:SpawnNpc({
         model = model, coords = vector4(at.x, at.y, at.z, at.w or 0.0), behaviour = 'stand',
         conditions = { invincible = true, canMove = false },
-    })
+    }, { gameMode = 'roleplay' })
     if not npcId then
         print(('^3[pure-delivery] clerk %s not made: %s^7'):format(key, tostring(netId)))
         return nil
@@ -122,7 +122,7 @@ function World.doorPrompts(src, order)
         onUse = function(source) Delivery.hand(source, order.id) end,
     })
     local CU = Config.Customers
-    if CU.enabled and CU.kerbside and order.mood ~= 'away' then
+    if false then -- entrega só a pé: é preciso pousar a caixa
         setPoint(src, 'kerb:' .. order.id, {
             at = { coords = at + vector3(0.0, 0.0, 0.3) }, label = label, icon = 'car', reach = 7.0,
             require = { vehicle = 'in' },

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Eats bag item** also works with ox_inventory (a container item) and qb-inventory (the courier's stash). Add the
+  item to your inventory first (README).
+- **Deposit from cash first** also works on Qbox, QBCore, ESX and ox_core. Each part is refunded to where it came from.
+
 ## 1.2.0
 
 Seven options for the courier job, each with its own switch in the settings. Based on ideas by **Vitorh295**

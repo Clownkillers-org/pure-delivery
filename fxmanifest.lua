@@ -36,6 +36,7 @@ client_scripts {
 server_scripts {
     'server/rpc.lua',
     'bridge/server.lua',
+    'bridge/eatsbag.lua',             -- Eats bag without WHIP: ox_inventory or qb-inventory
     'whip/server.lua',
     'whip/eatsbag.lua',
     'server/storage.lua',

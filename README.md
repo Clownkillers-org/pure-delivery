@@ -164,7 +164,31 @@ delivery_package = { name = 'delivery_package', label = 'Delivery package', weig
 INSERT INTO items (name, label, weight) VALUES ('delivery_package', 'Delivery package', 1);
 ```
 
-On WHIP, `Config.EatsItem.enabled` adds an Eats bag at sign-on; the packages go into it.
+## The Eats bag
+
+`Config.EatsItem.enabled` (needs the package item) gives a bag at sign-on; the packages go into it, up to `slots`
+of them. It is taken back at sign-off.
+
+| Inventory | The bag |
+|---|---|
+| WHIP | Made for you |
+| ox_inventory (Qbox, ox_core, or ESX / QBCore with it) | A container item. Add it to `data/items.lua` |
+| qb-inventory | Use the item to open your own stash, packages only. Add it to `shared/items.lua` |
+| qs-inventory, ESX without ox_inventory, none | No bag: the packages stay in the pockets |
+
+The item name must start with `pure-delivery`.
+
+**ox_inventory** (`data/items.lua`):
+
+```lua
+['pure-delivery_eats'] = { label = 'Eats bag', weight = 500, stack = false, close = false, consume = 0 },
+```
+
+**QBCore** (`qb-core/shared/items.lua`):
+
+```lua
+['pure-delivery_eats'] = { name = 'pure-delivery_eats', label = 'Eats bag', weight = 500, type = 'item', image = 'pure-delivery_eats.png', unique = true, useable = true, shouldClose = true, description = 'Carries the packages of a shift.' },
+```
 
 ## The courier bag
 

@@ -50,7 +50,7 @@ Whip.playerSetting({
     set = function(on) Sounds.set(on == true) end,
 })
 
-AddEventHandler('whip_core:ui:stateChanged', function(e)
-    if type(e) == 'table' and e.open and not Screen.any() then DutyBag.suspend() end
-end)
+--AddEventHandler('whip_core:ui:stateChanged', function(e)
+    --if type(e) == 'table' and e.open and not Screen.any() then DutyBag.suspend() end
+--end)
 AddEventHandler('whip_core:appearance:modelChanged', function() DutyBag.suspend() end)

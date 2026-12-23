@@ -63,7 +63,7 @@ Config.PayChoice = true       -- couriers pick bank or cash themselves (panel, p
 Config.Deposit = {
     amount = 50,
     account = 'bank',
-    cashFirst = false,                   -- WHIP only: take cash first and the rest from the bank (account is ignored)
+    cashFirst = true,                   -- take cash first and the rest from the bank (account is ignored)
     refundMinHealth = 500.0,             -- average of body + engine health (0-1000) needed for the refund
     returnRadius = 40.0,                 -- bring the scooter this close to the job center or a restaurant
 }
@@ -110,7 +110,7 @@ Config.ScooterBays = {
 
 -- Keep the lent scooter after signing off. The deposit stays with the hub until the scooter is put away at a bay, or is
 -- collected: farther than `radius` metres from it for `seconds` (example: 30 m for 120 s).
-Config.KeepScooter = { enabled = false, radius = 30.0, seconds = 120 }
+Config.KeepScooter = { enabled = true, radius = 30.0, seconds = 120 }
 
 -- Offers ----------------------------------------------------------------------------------------------------
 -- While on duty and free, the server sends an order offer at a random moment. Accept it (key or panel) and the
@@ -349,16 +349,18 @@ Config.BagProp = 'prop_food_bag1'        -- paper bag in hand while delivering o
 
 -- Box and photo: the courier puts a box down at the door and takes a photo of it, instead of handing the bag to the
 -- customer. Always on foot, so there is no kerbside hand-off while this is on. prop = the box's model.
-Config.DropOff = { enabled = false, prop = 'prop_cs_cardbox_01' }
+Config.DropOff = { enabled = true, prop = 'prop_cs_cardbox_01' }
 
 -- Package item: every collected order puts one of `item` in the inventory and the door takes it back (not for market
 -- orders). Add the item to your inventory first (README); while it is missing, couriers get no item and orders still
 -- work. WHIP: the item is made by this resource. Use an item that serves nothing else: leftovers are taken at sign-on.
-Config.Package = { enabled = false, item = 'delivery_package' }
+Config.Package = { enabled = true, item = 'delivery_package' }
 
--- WHIP only: an Eats bag item handed out at sign-on and taken back at sign-off. Packages go into it first.
--- slots = packages it holds (1-20), prop = its model on the ground. Needs Config.Package.enabled.
-Config.EatsItem = { enabled = false, item = 'pure-delivery_eats', slots = 8, prop = 'prop_cs_heist_bag_02' }
+-- An Eats bag item handed out at sign-on and taken back at sign-off. Packages go into it first.
+-- slots = packages it holds (1-20), prop = its model on the ground (WHIP only). Needs Config.Package.enabled.
+-- WHIP makes the item. With ox_inventory or qb-inventory add it to your items first (README), keeping the name
+-- starting with 'pure-delivery'. Other inventories have no bag: the packages stay in the pockets.
+Config.EatsItem = { enabled = true, item = 'pure-delivery_eats', slots = 8, prop = 'prop_cs_heist_bag_02' }
 
 -- Leave the lent scooter: dead, or farther than radius for seconds = the shift ends (no refund).
 Config.Abandon = { radius = 150.0, seconds = 300 }
@@ -386,7 +388,7 @@ Config.DutyBag = {
 -- bone: GTA bone id (24818 = SKEL_Spine3). Tune in game (developer mode): /eatsbag turn, or /eatsbag x y z rx ry rz;
 -- each prints the line to paste here.
 Config.EatsBag = {
-    enabled = false,
+    enabled = true,
     model = 'eats_bag',
     bone = 24818,
     offset = { 0.07, -0.22, 0.0 },       -- metres from the bone

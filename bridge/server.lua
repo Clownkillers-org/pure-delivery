@@ -411,14 +411,31 @@ end
 
 function Bridge.command(name, _, fn) RegisterCommand(name, fn, false) end
 
-local function refundDeposit(src, id, amount, online)
-    if online and Bridge.addMoney(src, Config.Deposit.account, amount, 'pure-delivery deposit refund') then return end
-    Storage.addRefund(id, amount)
+-- account = where this part was taken from (cash first only); nil = Config.Deposit.account
+local function refundDeposit(src, id, amount, online, account)
+    if online and Bridge.addMoney(src, account or Config.Deposit.account, amount, 'pure-delivery deposit refund') then return end
+    Storage.addRefund(id, amount, account)
+end
+
+local function takeCashFirst(src, ride, amount)
+    local cash = math.max(0, math.min(amount, math.floor(tonumber(Bridge.getMoney(src, 'cash')) or 0)))
+    local bank = amount - cash
+    if bank > 0 and Bridge.getMoney(src, 'bank') < bank then return false, L('no_money', bank, 'bank') end
+    if cash > 0 and not Bridge.removeMoney(src, 'cash', cash, 'pure-delivery deposit') then
+        return false, L('no_money', cash, 'cash')
+    end
+    if bank > 0 and not Bridge.removeMoney(src, 'bank', bank, 'pure-delivery deposit') then
+        if cash > 0 then refundDeposit(src, ride.id, cash, true, 'cash') end
+        return false, L('no_money', bank, 'bank')
+    end
+    ride.deposit, ride.parts = amount, { { 'cash', cash }, { 'bank', bank } }
+    return true
 end
 
 function Bridge.takeDeposit(src, ride)
     local dep = Config.Deposit
     if dep.amount <= 0 or not Bridge.hasMoney() then return true end
+    if dep.cashFirst then return takeCashFirst(src, ride, dep.amount) end
     if Bridge.getMoney(src, dep.account) < dep.amount
         or not Bridge.removeMoney(src, dep.account, dep.amount, 'pure-delivery deposit') then
         return false, L('no_money', dep.amount, dep.account)
@@ -428,7 +445,13 @@ function Bridge.takeDeposit(src, ride)
 end
 
 function Bridge.settleDeposit(src, ride, held, refund, online)
-    if refund then refundDeposit(src, ride.id, held, online) end
+    local parts = ride.parts
+    ride.parts = nil
+    if not refund then return end
+    if not parts then return refundDeposit(src, ride.id, held, online) end
+    for _, part in ipairs(parts) do
+        if part[2] > 0 then refundDeposit(src, ride.id, part[2], online, part[1]) end
+    end
 end
 
 function Bridge.payPendingRefund(src)
@@ -436,11 +459,23 @@ function Bridge.payPendingRefund(src)
     if not id then return end
     local amount = Storage.takeRefund(id)
     if amount <= 0 then return end
-    if Bridge.addMoney(src, Config.Deposit.account, amount, 'pure-delivery deposit refund') then
-        Bridge.notify(src, L('refund', amount), 'success')
-    else
-        Storage.addRefund(id, amount)
+    local split = Storage.takeRefundSplit(id)
+    local paid, left = 0, amount
+    local function pay(part, account)
+        if part <= 0 then return end
+        if Bridge.addMoney(src, account or Config.Deposit.account, part, 'pure-delivery deposit refund') then
+            paid = paid + part
+        else
+            Storage.addRefund(id, part, account)
+        end
     end
+    for _, account in ipairs({ 'cash', 'bank' }) do
+        local part = math.min(left, tonumber(split[account]) or 0)
+        left = left - part
+        pay(part, account)
+    end
+    pay(left) -- owed without a recorded account
+    if paid > 0 then Bridge.notify(src, L('refund', paid), 'success') end
 end
 
 local function spotClear(spot)
@@ -501,6 +536,7 @@ function Bridge.init()
     Bridge.framework = detectFramework()
     Bridge.inventory = detectInventory()
     Bridge.keys = detectKeys()
+    Bridge.initEatsBag()
 
     local f = Bridge.framework
     if f == 'qbx' or f == 'qb' then

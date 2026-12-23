@@ -60,6 +60,7 @@ Settings.schema = {
     { key = 'Deposit.amount', cat = 'pay', type = 'number', min = 0, max = 10000, step = 5, fmt = 'money', basic = true, label = 'Scooter deposit', desc = '0 = no deposit.' },
     { key = 'Deposit.account', cat = 'pay', type = 'choice', label = 'Deposit taken from',
       choices = { { value = 'bank', label = 'Bank' }, { value = 'cash', label = 'Cash' } } },
+    { key = 'Deposit.cashFirst', cat = 'pay', type = 'bool', label = 'Deposit from cash first', desc = 'Takes the cash they carry, then the bank for the rest.' },
     { key = 'Deposit.refundMinHealth', cat = 'pay', type = 'number', min = 0, max = 1000, step = 50, label = 'Scooter health for refund', desc = 'Average of body and engine, 0-1000.' },
     { key = 'Deposit.returnRadius', cat = 'pay', type = 'number', min = 5, max = 200, step = 5, fmt = 'metres', label = 'Return distance', desc = 'From the hub or a restaurant.' },
 
@@ -118,6 +119,7 @@ Settings.schema = {
     { key = 'OrderTimeoutS', cat = 'orders', type = 'number', min = 120, max = 3600, step = 30, fmt = 'seconds', basic = true, label = 'Time to deliver' },
     { key = 'DropOff.enabled', cat = 'orders', type = 'bool', basic = true, label = 'Box and photo', desc = 'Put a box down at the door and take a photo, instead of the hand-over.' },
     { key = 'Package.enabled', cat = 'orders', type = 'bool', basic = true, label = 'Package item', desc = 'Collected orders are an inventory item until the door.' },
+    { key = 'EatsItem.enabled', cat = 'orders', type = 'bool', label = 'Eats bag item', desc = 'A bag for the packages (ox_inventory or qb-inventory). Needs the package item.' },
     { key = 'Package.item', cat = 'orders', type = 'text', label = 'Package item name', desc = 'Must exist in your inventory, e.g. delivery_package.' },
     { key = 'DoorRouteM.1', cat = 'orders', type = 'number', min = 100, max = 10000, step = 50, fmt = 'metres', label = 'Route length (from)' },
     { key = 'DoorRouteM.2', cat = 'orders', type = 'number', min = 100, max = 20000, step = 50, fmt = 'metres', label = 'Route length (up to)' },

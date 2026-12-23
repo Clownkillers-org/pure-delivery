@@ -117,7 +117,19 @@ function Storage.addDelivery(id, pay)
     kvpSet('stats:' .. id, s)
 end
 
-function Storage.addRefund(id, amount)
+-- Which account an unpaid refund goes back to (deposit taken cash first). The total stays in the stats row / record.
+function Storage.takeRefundSplit(id)
+    local split = kvpGet('refundto:' .. id)
+    kvpSet('refundto:' .. id, nil)
+    return split or {}
+end
+
+function Storage.addRefund(id, amount, account)
+    if account then
+        local split = kvpGet('refundto:' .. id) or {}
+        split[account] = (split[account] or 0) + amount
+        kvpSet('refundto:' .. id, split)
+    end
     if Storage.kind == 'oxmysql' then
         sql('update', [[
             INSERT INTO pure_delivery_stats (identifier, refund) VALUES (?, ?)
